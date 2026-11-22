@@ -334,6 +334,8 @@ export interface BuilderProposal {
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
+  /** The turn that wrote this answer; '' for questions. */
+  turnId?: string;
   content: string;
   /** Lookups behind this answer, shown as an expandable trace. */
   steps: ChatToolStep[];
@@ -349,6 +351,25 @@ export interface ChatThreadSummary {
   title: string;
   lastMessageAt: string;
   messageCount: number;
+}
+
+export type ChatTurnStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+/**
+ * An assistant turn as the worker reports it while it runs, polled from
+ * /api/chat/turn. `proposals` are the drafts stored on its answer so far.
+ */
+export interface ChatTurnProgress {
+  turnId: string;
+  threadId: string;
+  status: ChatTurnStatus;
+  text: string;
+  steps: ChatToolStep[];
+  activeTool: { id: string; name: string; args: Record<string, unknown> } | null;
+  proposals: BuilderProposal[];
+  error: string;
+  /** How long it has waited for the worker to pick it up; 0 once it runs. */
+  waitingMs: number;
 }
 
 /** The assistant's drafting tool (see agent-proposals.js); its steps are drafts, not lookups. */

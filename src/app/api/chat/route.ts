@@ -1,28 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { isAuthenticated } from '@/lib/auth';
-import { dbConnect, ChatThread, Config, type IChatMessage, type IChatProposal, type IConfig } from '@/lib/db';
-import type { BuilderSnapshot } from '@/lib/builder-history';
-import type { BuilderProposal } from '@/lib/types';
-import {
-  TOOL_SCHEMAS,
-  PROPOSAL_TOOL_SCHEMAS,
-  PROPOSE_TOOL_NAME,
-  runTool,
-  runAgentTurn,
-  buildSystemPrompt,
-  createProposalDrafts,
-  formatChange,
-  isBuilderSnapshot,
-  type AgentEvent,
-  type AgentMessage,
-  type OnScreenBuilder
-} from '@/lib/agent';
+import { dbConnect, ChatThread, ChatTurn, Config, type IChatMessage, type IChatTurnSettings, type IConfig } from '@/lib/db';
+import { buildSystemPrompt, formatChange, isBuilderSnapshot, type AgentMessage, type OnScreenBuilder } from '@/lib/agent';
+import { queueTurn, findActiveTurn, requestCancelTurn, failStaleTurns } from '@/lib/chat-turns';
+import { serializeMessage } from '@/lib/chat-serialize';
 
-// A turn is one short model call per tool round-trip, so unlike plan
-// generation it comfortably fits in a request — same reasoning as /api/verify,
-// which is why this does not go through the worker's job queue.
-export const maxDuration = 300;
+// The assistant itself runs on the worker (see chat-turns.js): a turn can take
+// minutes, and a serverless request is killed at its time limit. Every
+// handler here is a quick database read or write.
 
 /** Prior turns replayed into the model. Older ones fall out of context. */
 const HISTORY_TURNS = 20;
@@ -37,50 +23,6 @@ const MAX_BUILDER_CHARS = 200_000;
 
 /** Change lines replayed per earlier draft, so a sweeping one cannot crowd out the conversation. */
 const MAX_REPLAYED_CHANGES = 12;
-
-interface PublicChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  steps: Array<{ name: string; args: unknown; ok: boolean; error: string; ms: number }>;
-  proposals: BuilderProposal[];
-  error: string;
-  createdAt: string;
-}
-
-function serializeProposal(proposal: IChatProposal): BuilderProposal {
-  return {
-    id: proposal.id,
-    title: proposal.title || '',
-    reason: proposal.reason || '',
-    operations: proposal.operations || [],
-    changes: (proposal.changes || []).map((change) => ({
-      kind: change.kind || 'change',
-      where: change.where || '',
-      field: change.field || '',
-      before: change.before || '',
-      after: change.after || ''
-    })),
-    status: proposal.status || 'pending',
-    decidedAt: proposal.decidedAt ? new Date(proposal.decidedAt).toISOString() : null
-  };
-}
-
-function serializeMessage(message: IChatMessage): PublicChatMessage {
-  return {
-    role: message.role,
-    content: message.content || '',
-    steps: (message.steps || []).map((step) => ({
-      name: step.name,
-      args: step.args ?? null,
-      ok: step.ok !== false,
-      error: step.error || '',
-      ms: step.ms || 0
-    })),
-    proposals: (message.proposals || []).map(serializeProposal),
-    error: message.error || '',
-    createdAt: message.createdAt ? new Date(message.createdAt).toISOString() : new Date().toISOString()
-  };
-}
 
 /**
  * A stored message as the model reads it on later turns. Each draft carries
@@ -110,12 +52,6 @@ function readOnScreenBuilder(value: unknown): OnScreenBuilder | null {
   return { snapshot, hasUnsavedChanges: hasUnsavedChanges === true };
 }
 
-const savedBuilder = (config: IConfig): BuilderSnapshot => ({
-  global: config.global,
-  meals: config.meals,
-  dailyVariables: config.dailyVariables
-});
-
 /** First line of the opening question, as the thread's name in the sidebar. */
 function deriveTitle(message: string): string {
   const firstLine = message.trim().split('\n')[0].trim();
@@ -124,11 +60,12 @@ function deriveTitle(message: string): string {
 }
 
 /**
- * The assistant reuses the generation provider/model unless it has been given
- * its own, mirroring how the verification settings inherit. Chat wants a fast
- * model far more than a deep one, so the override usually is set.
+ * The model settings a turn runs with. The assistant reuses the generation
+ * provider/model unless it has been given its own, mirroring how the
+ * verification settings inherit. Credentials stay out of the queued turn:
+ * the worker reads them from the config when it runs it.
  */
-function resolveAgentSettings(config: IConfig) {
+function resolveAgentSettings(config: IConfig): IChatTurnSettings {
   const provider = config.agentProvider || config.provider || 'google-ai-studio';
   const inheritsProvider = !config.agentProvider || config.agentProvider === config.provider;
 
@@ -146,19 +83,20 @@ function resolveAgentSettings(config: IConfig) {
     maxTokens: Number(config.agentMaxTokens) > 0 ? Number(config.agentMaxTokens) : 8192,
     enterpriseAuthMethod: config.enterpriseAuthMethod || 'api-key',
     enterpriseProjectId: config.enterpriseProjectId || '',
-    enterpriseLocation: config.enterpriseLocation || 'global',
-    credentials: {
-      apiKey: config.apiKey,
-      fireworksApiKey: config.fireworksApiKey,
-      enterpriseApiKey: config.enterpriseApiKey,
-      enterpriseServiceAccountJson: config.enterpriseServiceAccountJson
-    }
+    enterpriseLocation: config.enterpriseLocation || 'global'
   };
 }
 
+/** A turn whose worker died must not look like one still thinking. */
+const settleStaleTurns = () =>
+  failStaleTurns(ChatTurn, ChatThread).catch((error: unknown) => {
+    console.error('Error failing stale chat turns:', error);
+  });
+
 /**
  * GET /api/chat            – thread list, newest first
- * GET /api/chat?threadId=x – one thread with its messages
+ * GET /api/chat?threadId=x – one thread with its messages, and the turn still
+ *                            running in it (follow that on /api/chat/turn)
  */
 export async function GET(req: Request) {
   try {
@@ -170,14 +108,18 @@ export async function GET(req: Request) {
     const threadId = new URL(req.url).searchParams.get('threadId');
 
     if (threadId) {
+      // Before reading the thread: failing a stale turn writes its answer.
+      await settleStaleTurns();
       const thread = await ChatThread.findOne({ threadId }).lean();
       if (!thread) return NextResponse.json({ error: 'Thread not found' }, { status: 404 });
+      const activeTurn = await findActiveTurn(ChatTurn, threadId);
       return NextResponse.json({
         thread: {
           threadId: thread.threadId,
           title: thread.title,
           lastMessageAt: new Date(thread.lastMessageAt).toISOString(),
-          messages: (thread.messages || []).map(serializeMessage)
+          messages: (thread.messages || []).map(serializeMessage),
+          activeTurn: activeTurn ? { turnId: activeTurn.turnId, status: activeTurn.status } : null
         }
       });
     }
@@ -203,172 +145,101 @@ export async function GET(req: Request) {
 
 /**
  * POST /api/chat  { threadId?, message, builder?: { snapshot, hasUnsavedChanges } }
- * Streams the assistant's turn as SSE: tool calls as they run, then the answer
- * token by token. The completed turn, with any changes it drafted, is appended
- * to the thread before 'done'.
+ * Appends the question to the thread and queues it as a turn for the worker,
+ * which runs the assistant with no request time limit. Replies at once with
+ * 202 { threadId, title, turnId }; the browser follows the turn on
+ * /api/chat/turn.
  *
  * `builder` is the Diet Builder as it is on screen. The assistant reads it as
  * the current setup and checks its drafts against it, so both match what the
  * user is looking at even before they save.
  */
 export async function POST(req: Request) {
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  try {
+    if (!(await isAuthenticated())) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
-  const body = await req.json().catch(() => ({}));
-  const message = typeof body.message === 'string' ? body.message.trim() : '';
-  if (!message) {
-    return NextResponse.json({ error: 'A message is required.' }, { status: 400 });
-  }
-  if (message.length > MAX_MESSAGE_CHARS) {
-    return NextResponse.json(
-      { error: `Message is too long (${message.length} characters, limit ${MAX_MESSAGE_CHARS}).` },
-      { status: 400 }
-    );
-  }
+    const body = await req.json().catch(() => ({}));
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!message) {
+      return NextResponse.json({ error: 'A message is required.' }, { status: 400 });
+    }
+    if (message.length > MAX_MESSAGE_CHARS) {
+      return NextResponse.json(
+        { error: `Message is too long (${message.length} characters, limit ${MAX_MESSAGE_CHARS}).` },
+        { status: 400 }
+      );
+    }
 
-  await dbConnect();
+    await dbConnect();
 
-  const config = await Config.findOne().lean();
-  if (!config) {
-    return NextResponse.json({ error: 'No configuration saved yet. Open Settings first.' }, { status: 400 });
-  }
+    const config = await Config.findOne().lean();
+    if (!config) {
+      return NextResponse.json({ error: 'No configuration saved yet. Open Settings first.' }, { status: 400 });
+    }
 
-  const settings = resolveAgentSettings(config);
-  if (!settings.model) {
-    return NextResponse.json(
-      { error: 'No assistant model is configured. Pick one under Settings → Chat Assistant.' },
-      { status: 400 }
-    );
-  }
+    const settings = resolveAgentSettings(config);
+    if (!settings.model) {
+      return NextResponse.json(
+        { error: 'No assistant model is configured. Pick one under Settings → Chat Assistant.' },
+        { status: 400 }
+      );
+    }
 
-  // Append the question before streaming, so a failed turn still leaves the
-  // thread in a state the user recognises.
-  const requestedThreadId = typeof body.threadId === 'string' ? body.threadId : '';
-  const thread = requestedThreadId ? await ChatThread.findOne({ threadId: requestedThreadId }) : null;
+    const requestedThreadId = typeof body.threadId === 'string' ? body.threadId : '';
+    const thread = requestedThreadId ? await ChatThread.findOne({ threadId: requestedThreadId }) : null;
 
-  const builder = readOnScreenBuilder(body.builder);
-  const drafts = createProposalDrafts(builder ? builder.snapshot : savedBuilder(config));
-
-  const now = new Date();
-  const userMessage = { role: 'user' as const, content: message, steps: [], proposals: [], error: '', createdAt: now };
-
-  let threadId: string;
-  let title: string;
-  let history: IChatMessage[];
-
-  if (thread) {
-    threadId = thread.threadId;
-    title = thread.title;
-    history = [...thread.messages];
-    thread.messages.push(userMessage);
-    thread.lastMessageAt = now;
-    await thread.save();
-  } else {
-    threadId = randomUUID();
-    title = deriveTitle(message);
-    history = [];
-    await ChatThread.create({ threadId, title, messages: [userMessage], lastMessageAt: now });
-  }
-
-  const conversation: AgentMessage[] = [
-    { role: 'system', content: buildSystemPrompt({ timezone: 'Asia/Kolkata' }) },
-    ...history
-      .slice(-HISTORY_TURNS)
-      .map((entry) => ({ role: entry.role, content: replayContent(entry) }) as AgentMessage)
-      .filter((entry) => entry.content),
-    { role: 'user', content: message }
-  ];
-
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      let closed = false;
-      const send = (event: Record<string, unknown>) => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-        } catch {
-          closed = true;
-        }
-      };
-
-      send({ type: 'thread', threadId, title });
-
-      try {
-        const turn = await runAgentTurn({
-          ...settings,
-          messages: conversation,
-          tools: [...TOOL_SCHEMAS, ...PROPOSAL_TOOL_SCHEMAS],
-          runTool: (name, args) => (name === PROPOSE_TOOL_NAME ? drafts.run(args) : runTool(name, args, { builder })),
-          signal: req.signal,
-          onEvent: (event: AgentEvent) => {
-            if (event.type === 'thinking') return; // Not surfaced in chat.
-            if (event.type === 'text' && !event.delta) return;
-            send(event);
-          }
-        });
-
-        const assistantMessage = {
-          role: 'assistant' as const,
-          content: turn.text,
-          steps: turn.steps.map((step) => ({
-            name: step.name,
-            args: step.args,
-            ok: step.ok,
-            error: step.error,
-            ms: step.ms
-          })),
-          proposals: drafts.proposals.map((proposal) => ({ ...proposal, decidedAt: null })),
-          error: '',
-          createdAt: new Date()
-        };
-
-        await ChatThread.updateOne(
-          { threadId },
-          { $push: { messages: assistantMessage }, $set: { lastMessageAt: new Date() } }
+    // One turn at a time per thread: the next question replays this answer.
+    if (thread) {
+      await settleStaleTurns();
+      if (await findActiveTurn(ChatTurn, thread.threadId)) {
+        return NextResponse.json(
+          { error: 'The assistant is still answering in this conversation. Wait for it, or press Stop.' },
+          { status: 409 }
         );
-
-        send({ type: 'done', message: serializeMessage(assistantMessage as IChatMessage) });
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : 'The assistant failed to answer.';
-        // The client aborting is a normal end, not something to record.
-        if (!req.signal.aborted) {
-          const failed = {
-            role: 'assistant' as const,
-            content: '',
-            steps: [],
-            proposals: [],
-            error: detail,
-            createdAt: new Date()
-          };
-          await ChatThread.updateOne(
-            { threadId },
-            { $push: { messages: failed }, $set: { lastMessageAt: new Date() } }
-          ).catch(() => {});
-          send({ type: 'error', error: detail });
-        }
-      } finally {
-        closed = true;
-        try {
-          controller.close();
-        } catch {
-          // Already closed by a client disconnect.
-        }
       }
     }
-  });
 
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      // Stops nginx-style proxies buffering the stream into one late blob.
-      'X-Accel-Buffering': 'no'
+    const builder = readOnScreenBuilder(body.builder);
+
+    const now = new Date();
+    const userMessage = { role: 'user' as const, content: message, steps: [], proposals: [], error: '', createdAt: now };
+
+    let threadId: string;
+    let title: string;
+    let history: IChatMessage[];
+
+    if (thread) {
+      threadId = thread.threadId;
+      title = thread.title;
+      history = [...thread.messages];
+      thread.messages.push(userMessage);
+      thread.lastMessageAt = now;
+      await thread.save();
+    } else {
+      threadId = randomUUID();
+      title = deriveTitle(message);
+      history = [];
+      await ChatThread.create({ threadId, title, messages: [userMessage], lastMessageAt: now });
     }
-  });
+
+    const conversation: AgentMessage[] = [
+      { role: 'system', content: buildSystemPrompt({ timezone: 'Asia/Kolkata' }) },
+      ...history
+        .slice(-HISTORY_TURNS)
+        .map((entry) => ({ role: entry.role, content: replayContent(entry) }) as AgentMessage)
+        .filter((entry) => entry.content),
+      { role: 'user', content: message }
+    ];
+
+    const turnId = await queueTurn(ChatTurn, { threadId, messages: conversation, settings, builder });
+
+    return NextResponse.json({ threadId, title, turnId }, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    console.error('Error queueing a chat turn:', error);
+    return NextResponse.json({ error: 'Could not send that to the assistant. Try again.' }, { status: 500 });
+  }
 }
 
 /**
@@ -444,6 +315,10 @@ export async function DELETE(req: Request) {
     if (!threadId) return NextResponse.json({ error: 'threadId is required.' }, { status: 400 });
 
     await dbConnect();
+    // Don't let the worker keep spending tokens on a conversation that is gone.
+    const active = await findActiveTurn(ChatTurn, threadId);
+    if (active) await requestCancelTurn(ChatTurn, active.turnId);
+
     const result = await ChatThread.deleteOne({ threadId });
     return NextResponse.json({ success: true, deleted: result.deletedCount || 0 });
   } catch (error) {

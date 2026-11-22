@@ -3,7 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import { renderChatMarkdown } from '@/lib/markdown';
 import { useAssistant } from '@/hooks/useAssistant';
 import ChatBubble, { describeStep } from './ChatBubble';
-import { ProposalHandlers } from './ProposalCard';
+import ProposalCard, { ProposalHandlers } from './ProposalCard';
+
+/** A turn queued this long has not been picked up by a running worker. */
+const SLOW_PICKUP_MS = 20_000;
 
 /** Openers for an empty thread, each answerable straight from the database. */
 const SUGGESTIONS = [
@@ -23,11 +26,15 @@ export default function AssistantView({ assistant }: AssistantViewProps) {
     threadId,
     messages,
     isSending,
+    isStopping,
     isLoadingThread,
     error,
     streamingText,
+    streamingProposals,
     activeTool,
     completedSteps,
+    turnStatus,
+    waitingMs,
     sendMessage,
     openThread,
     startNewThread,
@@ -58,7 +65,7 @@ export default function AssistantView({ assistant }: AssistantViewProps) {
     const node = transcriptRef.current;
     if (!node || !isPinnedRef.current) return;
     node.scrollTop = node.scrollHeight;
-  }, [messages, streamingText, activeTool, isSending]);
+  }, [messages, streamingText, streamingProposals, activeTool, isSending]);
 
   const handleScroll = () => {
     const node = transcriptRef.current;
@@ -209,8 +216,25 @@ export default function AssistantView({ assistant }: AssistantViewProps) {
                 {streamingText ? (
                   <div className="chat-markdown" dangerouslySetInnerHTML={{ __html: renderChatMarkdown(streamingText) }} />
                 ) : (
-                  !activeTool && <div className="chat-step chat-step--active"><span className="chat-step__pulse" aria-hidden="true" />Thinking…</div>
+                  !activeTool && (
+                    <div className="chat-step chat-step--active">
+                      <span className="chat-step__pulse" aria-hidden="true" />
+                      {turnStatus === 'queued' ? 'Waiting for the assistant to start…' : 'Thinking…'}
+                    </div>
+                  )
                 )}
+
+                {turnStatus === 'queued' && waitingMs >= SLOW_PICKUP_MS && (
+                  <p className="chat-bubble__hint">
+                    The worker on the Oracle server hasn&apos;t picked this up yet. It may be restarting or offline;
+                    check Settings &amp; Connections. Your question is saved and runs once it&apos;s back.
+                  </p>
+                )}
+
+                {/* Stored as they were drafted, so these work before the answer finishes. */}
+                {streamingProposals.map(proposal => (
+                  <ProposalCard key={proposal.id} proposal={proposal} handlers={proposalHandlers} />
+                ))}
               </div>
             </div>
           )}
@@ -230,8 +254,8 @@ export default function AssistantView({ assistant }: AssistantViewProps) {
             disabled={isSending}
           />
           {isSending ? (
-            <button type="button" className="btn-cancel assistant-composer__btn" onClick={stop}>
-              Stop
+            <button type="button" className="btn-cancel assistant-composer__btn" onClick={stop} disabled={isStopping}>
+              {isStopping ? 'Stopping…' : 'Stop'}
             </button>
           ) : (
             <button

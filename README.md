@@ -48,14 +48,15 @@ An intelligent, full-stack nutrition planning dashboard and automated WhatsApp d
 ### 💬 Diet Assistant (Read-Only Database Agent, Approval-Gated Edits)
 - **Chat Grounded in Your Own Data**: A dedicated **Assistant** tab where you can ask about your meals, targets, any day's generated plan, or its verification verdict. Answers are built from tool calls against the live database, not from the model's memory of the conversation.
 - **Read-Only Database Access**: The assistant reaches the database through a tool layer that only ever runs `find` / `count`. There is no code path from chat to a database write, a plan generation, or a WhatsApp send.
-- **Drafts Builder Changes, You Approve Them**: Ask for a change — a calorie target, an ingredient weight or AUTO range, a per-day ingredient, a whole meal — and the assistant drafts it as a card listing every before → after value. Nothing changes until you press **Apply**, which puts it into the Diet Builder as an ordinary edit: one undo step, unsaved until **Save Configuration**. Each draft is checked against the builder when it is made and again when you apply it, so a draft that no longer matches is refused rather than half-applied; independent changes get separate cards, and your Apply / Reject decision is stored with the conversation so the assistant knows what you accepted.
+- **Drafts Builder Changes, You Approve Them**: Ask for a change — a calorie target, an ingredient weight or AUTO range, a per-day ingredient, a whole meal — and the assistant drafts it as a card listing every before → after value. Nothing changes until you press **Apply**, which puts it into the Diet Builder as an ordinary edit: one undo step, unsaved until **Save Configuration**. Each draft is checked against the builder when it is made and again when you apply it, so a draft that no longer matches is refused rather than half-applied; independent changes get separate cards, and your Apply / Reject decision is stored with the conversation so the assistant knows what you accepted. Each card is saved and shown the moment it is drafted, so you can apply it while the answer is still being written, and it stays if you stop the answer.
 - **Sees What You See**: Each question carries the Diet Builder as it is on screen, so answers and drafts account for edits you have not saved yet.
 - **Secrets Never Leave the Server**: API keys, the service-account JSON and the WhatsApp login QR are redacted at every nesting depth before any document reaches the model — so "read the config" cannot become "read my credentials back to me".
 - **Query Guardrails**: Collections are whitelisted, expression operators (`$where`, `$function`, `$expr`, …) are refused, results are capped at 25 documents and 24 KB per call, and long plan text is truncated in generic queries so one wide read cannot flood the context.
-- **Visible Reasoning Trail**: Each lookup is streamed to the UI as it runs ("Reading the plan · MONDAY"), and stored with the answer as an expandable trace, so you can see exactly which records an answer came from.
+- **Visible Reasoning Trail**: Each lookup shows in the UI as it runs ("Reading the plan · MONDAY"), and stored with the answer as an expandable trace, so you can see exactly which records an answer came from.
 - **Stale-Aware**: Plans and verdicts carry the config hash they were produced under, and the assistant is told to flag an answer built on a plan the configuration has since moved past.
 - **Saved Conversations**: Threads persist in MongoDB, so past advice — and what you decided about each drafted change — is still there after a reload. This is the only thing the assistant flow writes — and the app writes it, not the agent.
 - **Independently Configurable Model**: Like plan verification, the assistant defaults to reusing the generation provider/model but can point somewhere faster, since one question can mean several model calls in a row.
+- **Runs on the Worker, Not in a Request**: A reasoning model can think for minutes between lookups, longer than a serverless request lives (Vercel ends one at 300 s). So the dashboard only queues each question as a durable `ChatTurn` job; the WhatsApp worker claims it, runs the assistant with no request time limit, and writes progress about every second, which the dashboard polls. Closing the tab doesn't stop an answer: open the conversation again and it picks up where it is. **Stop** goes through the database like the WhatsApp reset, and a turn whose worker restarts mid-answer is marked failed (its drafts kept), never re-run.
 
 ### 📲 WhatsApp Automation & Daily Scheduler
 - **Headless WhatsApp Client**: Built on `whatsapp-web.js` and Puppeteer running in a dedicated background worker.
@@ -88,6 +89,7 @@ flowchart TD
         JobDoc[("Generation Jobs & Retry History")]
         VerifyDoc[("Verification Verdicts")]
         ChatDoc[("Assistant Chat Threads")]
+        TurnDoc[("Assistant Turns (queue & progress)")]
         GridFS[("WhatsApp Remote Session (GridFS)")]
     end
 
@@ -106,10 +108,10 @@ flowchart TD
         CookPhone["Cook / Helper (Part 2: Cook Instructions)"]
     end
 
-    API <--> ConfigDoc & SchedulerDoc & CacheDoc & JobDoc & VerifyDoc & ChatDoc
-    API -.->|"Assistant tool calls (read-only, secrets redacted)"| ConfigDoc & CacheDoc & VerifyDoc & JobDoc & SchedulerDoc
-    WorkerScript <--> GridFS & ConfigDoc & SchedulerDoc & CacheDoc & JobDoc & VerifyDoc
-    WorkerScript -->|Generate, verify, regenerate on a failed verdict| GeminiFlash
+    API <--> ConfigDoc & SchedulerDoc & CacheDoc & JobDoc & VerifyDoc & ChatDoc & TurnDoc
+    WorkerScript <--> GridFS & ConfigDoc & SchedulerDoc & CacheDoc & JobDoc & VerifyDoc & ChatDoc & TurnDoc
+    WorkerScript -.->|"Assistant tool calls (read-only, secrets redacted)"| ConfigDoc & CacheDoc & VerifyDoc & JobDoc & SchedulerDoc
+    WorkerScript -->|Generate, verify, regenerate on a failed verdict; run assistant turns| GeminiFlash
     WorkerScript --> PuppeteerEngine
     PuppeteerEngine -->|Daily Scheduled Dispatch| UserPhone & CookPhone
 ```
@@ -263,7 +265,7 @@ docker run -d \
 │   │   ├── api/
 │   │   │   ├── auth/           # Login & session check routes
 │   │   │   ├── cache/          # Diet plan response cache endpoints
-│   │   │   ├── chat/           # Assistant chat turns (SSE), thread CRUD & Apply/Reject decisions
+│   │   │   ├── chat/           # Queues assistant turns, thread CRUD & Apply/Reject decisions; turn/ reports progress & Stop
 │   │   │   ├── config/         # Diet configuration load & save endpoints
 │   │   │   ├── generate/       # Durable generation job queue & status API
 │   │   │   ├── ingredients/    # Ingredient library CRUD
@@ -279,7 +281,7 @@ docker run -d \
 │   │   ├── connections/        # WhatsApp, Gemini API, Scheduler, & worker status cards
 │   │   └── planner/            # Diet builder, meal editor, daily variables, output panels
 │   ├── hooks/
-│   │   ├── useAssistant.ts     # Chat threads, streamed assistant turns & applying approved changes
+│   │   ├── useAssistant.ts     # Chat threads, following assistant turns on the worker & applying approved changes
 │   │   ├── useConfigActions.ts # Meal & split CRUD operations
 │   │   ├── useDietCache.ts     # Diet plan caching & invalidation hooks
 │   │   ├── useIngredientLibrary.ts # Ingredient library load & row edits
@@ -291,6 +293,8 @@ docker run -d \
 │       ├── agent-proposals.js  # Drafting tool: proposes Diet Builder edits for approval
 │       ├── agent-tools.js      # Read-only DB tools, redaction & query guardrails
 │       ├── agent.ts            # Typed wrapper over the assistant modules
+│       ├── chat-turns.js       # Assistant turns as durable jobs: queue, claim, progress, stop, stale cleanup
+│       ├── chat-turn-runner.js # Runs one assistant turn on the worker; stores drafts & the answer
 │       ├── auth.ts             # Password authentication & cookie helpers
 │       ├── builder-ops.js      # Builder edits as data: validate, apply & word them (server + browser)
 │       ├── compile-prompt.js   # Dynamic prompt compiler & template engine

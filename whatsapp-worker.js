@@ -43,6 +43,8 @@ const {
   runPlanVerification,
   buildRetryFeedback
 } = require('./src/lib/verification-runner.js');
+const { claimNextTurn, failStaleTurns } = require('./src/lib/chat-turns.js');
+const { runChatTurn } = require('./src/lib/chat-turn-runner.js');
 
 // RemoteAuth.disconnect() normally DELETES the session from the remote store,
 // and whatsapp-web.js calls it internally on any non-accepted connection state
@@ -354,7 +356,7 @@ if (!MONGODB_URI) {
 // -------------------------------------------------------------
 // SCHEMAS & MODELS (shared with the Next.js app via src/lib/models.js)
 // -------------------------------------------------------------
-const { WhatsAppState, Contact, Scheduler, Config, GenerationJob, VerificationResult } = require('./src/lib/models.js');
+const { WhatsAppState, Contact, Scheduler, Config, GenerationJob, VerificationResult, ChatTurn, ChatThread } = require('./src/lib/models.js');
 
 // -------------------------------------------------------------
 // INITIALIZE DATABASE & WORKER
@@ -363,6 +365,10 @@ let client;
 let store;
 let isClientReady = false;
 let isShuttingDown = false;
+// Assistant turns in flight, and the signal that ends them when the worker
+// stops (see dispatchChatTurns and handleShutdown).
+const activeChatTurns = new Set();
+const chatShutdown = new AbortController();
 console.log('Connecting to MongoDB...');
 mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   console.log('Connected to MongoDB successfully.');
@@ -392,6 +398,16 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
     if (requeued > 0) console.log(`Requeued ${requeued} stale generation job(s) on startup.`);
   } catch (err) {
     console.error('Failed to requeue stale generation jobs on startup:', err);
+  }
+
+  // Assistant turns are failed, not requeued: running one again would draft
+  // its changes a second time. Only turns whose lease has lapsed are touched,
+  // so a worker overlapping this one during a deploy keeps its own.
+  try {
+    const failed = await failStaleTurns(ChatTurn, ChatThread);
+    if (failed > 0) console.log(`Failed ${failed} chat turn(s) left running by a previous worker.`);
+  } catch (err) {
+    console.error('Failed to clean up stale chat turns on startup:', err);
   }
 
   store = new CustomMongoStore({ mongoose: mongoose, dataPath: './.wwebjs_auth' });
@@ -686,6 +702,40 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   // if multiple worker instances overlap during a deployment.
   dispatchGenerationJobs();
   setInterval(dispatchGenerationJobs, GENERATION_POLL_INTERVAL_MS);
+
+  // Assistant turns, queued by /api/chat. They run here because one can take
+  // minutes and the dashboard's serverless routes are killed at 300 s. Each
+  // is mostly waiting on the model, so a few at once cost little.
+  const MAX_CONCURRENT_CHAT_TURNS = 3;
+  const CHAT_POLL_INTERVAL_MS = 1000;
+  let isChatDispatching = false;
+
+  async function dispatchChatTurns() {
+    if (isChatDispatching || isShuttingDown) return;
+    isChatDispatching = true;
+    try {
+      while (activeChatTurns.size < MAX_CONCURRENT_CHAT_TURNS && !isShuttingDown) {
+        const turn = await claimNextTurn(ChatTurn);
+        if (!turn) break;
+        console.log(`Claimed chat turn ${turn.turnId} (thread ${turn.threadId}).`);
+        const task = runChatTurn(turn, { ChatTurn, ChatThread, Config }, chatShutdown.signal)
+          .catch(err => {
+            console.error(`Chat turn ${turn.turnId} crashed:`, err);
+          })
+          .finally(() => {
+            activeChatTurns.delete(task);
+          });
+        activeChatTurns.add(task);
+      }
+    } catch (err) {
+      console.error('Chat dispatcher failed to claim a turn:', err);
+    } finally {
+      isChatDispatching = false;
+    }
+  }
+
+  dispatchChatTurns();
+  setInterval(dispatchChatTurns, CHAT_POLL_INTERVAL_MS);
 
   setInterval(checkForResetRequest, RESET_POLL_INTERVAL_MS);
 
@@ -1937,6 +1987,18 @@ async function handleShutdown(signal) {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`Received ${signal}. Gracefully shutting down WhatsApp client...`);
+
+  // Step 0: End assistant turns in flight, so each records that the worker
+  // stopped (keeping what it drafted) instead of looking alive until its
+  // lease lapses. Capped: docker stop allows 10 s for everything here.
+  if (activeChatTurns.size > 0) {
+    console.log(`Ending ${activeChatTurns.size} assistant turn(s) in flight...`);
+    chatShutdown.abort();
+    await Promise.race([
+      Promise.allSettled([...activeChatTurns]),
+      new Promise(resolve => setTimeout(resolve, 3000))
+    ]);
+  }
 
   // Step 1: Save the WhatsApp session to MongoDB BEFORE destroying the client.
   // This is critical — client.destroy() triggers the 'disconnected' event, and

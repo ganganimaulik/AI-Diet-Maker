@@ -309,11 +309,51 @@ export interface IChatProposal {
 
 export interface IChatMessage {
   role: 'user' | 'assistant';
+  /** The ChatTurn that wrote this answer; '' on questions and older answers. */
+  turnId?: string;
   content: string;
   steps: IChatToolStep[];
   proposals: IChatProposal[];
   error: string;
   createdAt: Date;
+}
+
+export type ChatTurnStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+/** The model settings a turn runs with, fixed when it is queued. No credentials. */
+export interface IChatTurnSettings {
+  provider: string;
+  model: string;
+  thinkingLevel: string;
+  reasoningEffort: string;
+  maxTokens: number;
+  enterpriseAuthMethod: string;
+  enterpriseProjectId: string;
+  enterpriseLocation: string;
+}
+
+/**
+ * One question to the assistant, run by the worker (see chat-turns.js).
+ * `messages`, `settings`, `builder` and `leaseId` are select:false.
+ */
+export interface IChatTurn {
+  turnId: string;
+  threadId: string;
+  status: ChatTurnStatus;
+  cancelRequested: boolean;
+  messages: Array<{ role: string; content: string }>;
+  settings: IChatTurnSettings;
+  builder: { snapshot: unknown; hasUnsavedChanges: boolean } | null;
+  text: string;
+  steps: IChatToolStep[];
+  activeTool: { id: string; name: string; args: unknown } | null;
+  error: string;
+  leaseId: string;
+  leaseExpiresAt: Date | null;
+  heartbeatAt: Date | null;
+  requestedAt: Date;
+  startedAt: Date | null;
+  completedAt: Date | null;
 }
 
 /**
@@ -343,3 +383,4 @@ export const PlanHistory: Model<IPlanHistory> = models.PlanHistory;
 export const GenerationJob: Model<IGenerationJob> = models.GenerationJob;
 export const VerificationResult: Model<IVerificationResult> = models.VerificationResult;
 export const ChatThread: Model<IChatThread> = models.ChatThread;
+export const ChatTurn: Model<IChatTurn> = models.ChatTurn;

@@ -4,13 +4,13 @@
  *
  * propose_builder_change writes nothing. It checks the draft against the
  * builder the user is looking at (via builder-ops.js), and records it as a
- * pending proposal that the chat route stores on the answer. The user sees
+ * pending proposal that the turn runner stores on the answer. The user sees
  * the proposal as a card with every before → after value, and only their
  * Apply click puts it into the builder — in the browser, through the same
  * builder-ops.js code, as an ordinary unsaved edit.
  *
  * Used by:
- *   - src/app/api/chat/route.ts (ES import via agent.ts)
+ *   - src/lib/chat-turn-runner.js (the worker runs assistant turns)
  *
  * Keep this file as plain JS so it matches the other shared lib modules.
  */
@@ -134,15 +134,20 @@ function readCardText(value, field, maxLength, required) {
 
 /**
  * One turn's drafts. `run` is the propose_builder_change tool; `proposals`
- * collects what it drafted, for the route to store on the answer.
+ * collects what it drafted.
  *
  * Every draft is checked against the same builder — the one on screen when
  * the question was asked — because the user may apply any of them, in any
  * order, or none.
  *
  * @param {object} builder – { global, meals, dailyVariables }
+ * @param {object} [options]
+ * @param {(proposal: object) => Promise<void>} [options.onDraft] – stores a
+ *   checked draft and shows it to the user, before the model hears that it
+ *   worked. If it throws, the draft fails, so the model never tells the user
+ *   about a card they cannot see.
  */
-function createProposalDrafts(builder) {
+function createProposalDrafts(builder, { onDraft } = {}) {
   const proposals = [];
 
   /** @returns {Promise<{ ok: boolean, result?: object, error?: string }>} */
@@ -156,6 +161,14 @@ function createProposalDrafts(builder) {
       const { operations, changes } = applyBuilderOperations(builder, args.operations);
 
       const proposal = { id: randomUUID(), title, reason, operations, changes, status: 'pending', decidedAt: null };
+      if (onDraft) {
+        try {
+          await onDraft(proposal);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new Error(`The draft could not be saved, so the user cannot see it (${detail}). Try again.`);
+        }
+      }
       proposals.push(proposal);
       return {
         ok: true,

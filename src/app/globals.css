@@ -4067,6 +4067,12 @@ input[type="radio"]:disabled {
   margin: 0;
 }
 
+.chat-bubble__hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.78rem;
+  color: var(--accent-amber);
+}
+
 /* ---- Live tool steps ---- */
 
 .chat-step {

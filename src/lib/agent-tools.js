@@ -17,7 +17,7 @@
  * runTool.
  *
  * Used by:
- *   - src/app/api/chat/route.ts (ES import via agent-tools.ts)
+ *   - src/lib/chat-turn-runner.js (the worker runs assistant turns)
  *
  * Keep this file as plain JS so it matches the other shared lib modules.
  */

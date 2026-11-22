@@ -15,7 +15,7 @@
  *     toolCallId?: string, name?: string } // tool only
  *
  * Used by:
- *   - src/app/api/chat/route.ts (ES import via agent-complete.ts)
+ *   - src/lib/chat-turn-runner.js (the worker runs assistant turns)
  *
  * Keep this file as plain JS so it matches the other shared lib modules.
  */
@@ -27,10 +27,14 @@ const { parseGeminiErrorText } = require('./gemini.js');
 /**
  * Tool round-trips allowed in one turn before the loop gives up. Questions that
  * span a whole week ("total weight for each day") need one or more lookups per
- * day, so this is sized for that; the real ceiling is the chat route's
- * maxDuration, not cost.
+ * day, so this is sized for that; the real ceiling is the turn's deadline (the
+ * runner's MAX_TURN_MS), not cost.
  */
 const DEFAULT_MAX_STEPS = 25;
+
+/** Appended when a turn reaches its deadline. Anything drafted by then is kept. */
+const OUT_OF_TIME_NOTE =
+  'I ran out of time before finishing this answer. Try narrowing the question to one day or one meal, or pick a faster assistant model under Settings → Chat Assistant.';
 
 /** Fireworks truncates hard at its own default, so always send a budget. */
 const DEFAULT_MAX_TOKENS = 8192;
@@ -435,6 +439,10 @@ async function streamStep(options) {
  * the results back, and repeat until it answers in prose or the step budget
  * runs out.
  *
+ * A turn cut short still returns, with what it said so far: `stoppedBy` is
+ * 'user' when `signal` aborted it, and 'deadline' when it ran out of time.
+ * Errors other than those still throw.
+ *
  * @param {object} options
  * @param {string} options.provider
  * @param {string} options.model
@@ -443,11 +451,21 @@ async function streamStep(options) {
  * @param {Function} options.runTool  – (name, args) => Promise<{ ok, result?, error? }>
  * @param {Function} options.onEvent  – receives text/thinking/tool events as they happen
  * @param {number} [options.maxSteps]
- * @returns {Promise<{ text: string, steps: Array, messages: Array }>}
+ * @param {AbortSignal} [options.signal] – the user stopping the turn
+ * @param {number} [options.deadline] – epoch ms by which the turn ends. The model
+ *   call in flight is cut off then, so the caller has time to save the answer
+ *   before the platform kills the request.
+ * @returns {Promise<{ text: string, steps: Array, messages: Array, stoppedBy?: 'user' | 'deadline' }>}
  */
 async function runAgentTurn(options) {
-  const { messages, runTool, onEvent = () => {}, maxSteps = DEFAULT_MAX_STEPS } = options;
+  const { messages, runTool, onEvent = () => {}, maxSteps = DEFAULT_MAX_STEPS, signal, deadline } = options;
   if (!options.model) throw new Error('No model selected.');
+
+  // Reaching the deadline aborts the model call in flight, the same way the
+  // user's signal does.
+  const outOfTime = new AbortController();
+  const timer = deadline ? setTimeout(() => outOfTime.abort(), Math.max(0, deadline - Date.now())) : null;
+  const stepSignal = signal ? AbortSignal.any([signal, outOfTime.signal]) : outOfTime.signal;
 
   const conversation = [...messages];
   const steps = [];
@@ -456,38 +474,76 @@ async function runAgentTurn(options) {
   // the answer visibly loses a sentence the moment it finishes.
   let narration = '';
 
-  for (let step = 0; step < maxSteps; step++) {
-    const result = await streamStep({ ...options, messages: conversation, onEvent });
+  /** End the turn on what it has said so far, plus the unfinished step's text. */
+  const stopEarly = (partial) => {
+    const said = `${narration}${partial}`.trim();
+    if (signal && signal.aborted) return { text: said, steps, messages: conversation, stoppedBy: 'user' };
+    onEvent({ type: 'text', delta: `\n\n${OUT_OF_TIME_NOTE}` });
+    return {
+      text: said ? `${said}\n\n${OUT_OF_TIME_NOTE}` : OUT_OF_TIME_NOTE,
+      steps,
+      messages: conversation,
+      stoppedBy: 'deadline'
+    };
+  };
 
-    if (result.toolCalls.length === 0) {
-      let finalText = narration + result.text;
-      if (isTruncated(result.finishReason)) {
-        const note = '\n\n_(Response was cut off by the output token limit.)_';
-        finalText += note;
-        onEvent({ type: 'text', delta: note });
+  try {
+    for (let step = 0; step < maxSteps; step++) {
+      if (stepSignal.aborted) return stopEarly('');
+
+      let streamed = '';
+      const forward = (event) => {
+        if (event.type === 'text') streamed += event.delta;
+        onEvent(event);
+      };
+
+      let result;
+      try {
+        result = await streamStep({ ...options, messages: conversation, signal: stepSignal, onEvent: forward });
+      } catch (error) {
+        if (!stepSignal.aborted) throw error;
       }
-      conversation.push({ role: 'assistant', content: result.text });
-      return { text: finalText, steps, messages: conversation };
+      // A cut-off stream can also end quietly mid-reply, so go by the signal
+      // rather than by whether it threw: either way this step is unfinished.
+      if (stepSignal.aborted) return stopEarly(streamed);
+
+      if (result.toolCalls.length === 0) {
+        let finalText = narration + result.text;
+        if (isTruncated(result.finishReason)) {
+          const note = '\n\n_(Response was cut off by the output token limit.)_';
+          finalText += note;
+          onEvent({ type: 'text', delta: note });
+        }
+        conversation.push({ role: 'assistant', content: result.text });
+        return { text: finalText, steps, messages: conversation };
+      }
+
+      if (result.text.trim()) {
+        narration += `${result.text.trim()}\n\n`;
+        // Start the next step's text on a new paragraph on screen too, instead
+        // of running it into this one ("…where possible.I found…").
+        onEvent({ type: 'text', delta: '\n\n' });
+      }
+      conversation.push({ role: 'assistant', content: result.text, toolCalls: result.toolCalls });
+
+      for (const call of result.toolCalls) {
+        onEvent({ type: 'tool_call', id: call.id, name: call.name, args: call.args });
+        const startedAt = Date.now();
+        const outcome = await runTool(call.name, call.args);
+        const ms = Date.now() - startedAt;
+
+        const content = outcome.ok
+          ? JSON.stringify(outcome.result)
+          : JSON.stringify({ error: outcome.error });
+
+        steps.push({ name: call.name, args: call.args, ok: outcome.ok, error: outcome.error || '', ms });
+        onEvent({ type: 'tool_result', id: call.id, name: call.name, ok: outcome.ok, error: outcome.error || '', ms });
+
+        conversation.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
+      }
     }
-
-    if (result.text.trim()) narration += `${result.text.trim()}\n\n`;
-    conversation.push({ role: 'assistant', content: result.text, toolCalls: result.toolCalls });
-
-    for (const call of result.toolCalls) {
-      onEvent({ type: 'tool_call', id: call.id, name: call.name, args: call.args });
-      const startedAt = Date.now();
-      const outcome = await runTool(call.name, call.args);
-      const ms = Date.now() - startedAt;
-
-      const content = outcome.ok
-        ? JSON.stringify(outcome.result)
-        : JSON.stringify({ error: outcome.error });
-
-      steps.push({ name: call.name, args: call.args, ok: outcome.ok, error: outcome.error || '', ms });
-      onEvent({ type: 'tool_result', id: call.id, name: call.name, ok: outcome.ok, error: outcome.error || '', ms });
-
-      conversation.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
-    }
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   // Budget exhausted: say so rather than returning a silent empty answer.

@@ -341,6 +341,9 @@ const ChatProposalSchema = new Schema({
 
 const ChatMessageSchema = new Schema({
   role: { type: String, enum: ['user', 'assistant'], required: true },
+  // The ChatTurn that wrote this answer. Messages have no id of their own,
+  // and the worker updates its answer in place while the turn runs.
+  turnId: { type: String, default: '' },
   content: { type: String, default: '' },
   // Database reads the assistant made while producing this message.
   steps: [ChatToolStepSchema],
@@ -360,6 +363,48 @@ const ChatThreadSchema = new Schema({
 }, { timestamps: true });
 
 ChatThreadSchema.index({ lastMessageAt: -1 });
+
+// One question to the assistant, as a job. /api/chat queues it and the worker
+// runs it (see chat-turns.js): a turn can take minutes, more than a
+// serverless request survives. The worker writes the turn's progress here for
+// the dashboard to poll, and its answer into the ChatThread.
+const ChatTurnSchema = new Schema({
+  turnId: { type: String, required: true },
+  threadId: { type: String, required: true },
+  status: {
+    type: String,
+    enum: ['queued', 'running', 'completed', 'failed', 'cancelled'],
+    default: 'queued'
+  },
+  // Set by Stop: a queued turn is cancelled outright, a running one is
+  // flagged and the worker aborts it at its next progress write.
+  cancelRequested: { type: Boolean, default: false },
+  // What to run, fixed when the question is asked: the conversation as the
+  // model reads it, the model settings (never credentials — the worker reads
+  // those from the config), and the Diet Builder as it was on screen (null to
+  // use the saved config). select:false keeps them out of progress polls.
+  messages: { type: [Schema.Types.Mixed], default: [], select: false },
+  settings: { type: Schema.Types.Mixed, default: {}, select: false },
+  builder: { type: Schema.Types.Mixed, default: null, select: false },
+  // Progress while it runs: the answer so far, finished lookups, and the
+  // lookup in flight.
+  text: { type: String, default: '' },
+  steps: [ChatToolStepSchema],
+  activeTool: { type: Schema.Types.Mixed, default: null },
+  error: { type: String, default: '' },
+  leaseId: { type: String, default: '', select: false },
+  leaseExpiresAt: { type: Date, default: null },
+  heartbeatAt: { type: Date, default: null },
+  requestedAt: { type: Date, default: Date.now },
+  startedAt: { type: Date, default: null },
+  completedAt: { type: Date, default: null }
+}, { timestamps: true });
+
+ChatTurnSchema.index({ turnId: 1 }, { unique: true });
+ChatTurnSchema.index({ status: 1, requestedAt: 1 });
+ChatTurnSchema.index({ threadId: 1, requestedAt: -1 });
+// The answer lives on in the thread; a finished turn is only transport.
+ChatTurnSchema.index({ completedAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 });
 
 // 10. Ingredient library: per-100g raw nutrition, one document per ingredient.
 // Edited from the Diet Builder; read by the prompt compiler, the verifier and
@@ -393,6 +438,7 @@ const PlanHistory = mongoose.models.PlanHistory || mongoose.model('PlanHistory',
 const GenerationJob = mongoose.models.GenerationJob || mongoose.model('GenerationJob', GenerationJobSchema);
 const VerificationResult = mongoose.models.VerificationResult || mongoose.model('VerificationResult', VerificationResultSchema);
 const ChatThread = mongoose.models.ChatThread || mongoose.model('ChatThread', ChatThreadSchema);
+const ChatTurn = mongoose.models.ChatTurn || mongoose.model('ChatTurn', ChatTurnSchema);
 const IngredientEntry = mongoose.models.IngredientEntry || mongoose.model('IngredientEntry', IngredientEntrySchema);
 
 module.exports = {
@@ -405,5 +451,6 @@ module.exports = {
   GenerationJob,
   VerificationResult,
   ChatThread,
+  ChatTurn,
   IngredientEntry
 };
