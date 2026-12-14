@@ -23,12 +23,12 @@
  *
  * Keep this file as plain JS so it matches the other shared lib modules.
  *
- * @typedef {Pick<import('./types').Config, 'global' | 'meals' | 'dailyVariables'>} Builder
+ * @typedef {Pick<import('./types').Config, 'global' | 'meals' | 'dailyVariables' | 'dayNames'>} Builder
  * @typedef {import('./types').BuilderOperation} BuilderOperation
  * @typedef {import('./types').BuilderChange} BuilderChange
  */
 
-const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const { configurationNames, dayKeys } = require('./configurations.js');
 
 /** Daily ingredients saved before they named their meal belong to this one. */
 const LEGACY_MEAL_ID = 'meal-chicken';
@@ -100,19 +100,19 @@ function readBoolean(value, field) {
   return value;
 }
 
-function readDay(value) {
+function readDay(builder, value) {
   if (!isGiven(value) || value === '') return undefined;
   const day = String(value).trim().toUpperCase();
-  if (!DAYS.includes(day)) throw new Error(`Unknown day "${value}". Use one of: ${DAYS.join(', ')}.`);
+  if (!dayKeys(builder).includes(day)) throw new Error(`Unknown configuration "${value}". Check get_diet_config for IDs.`);
   return day;
 }
 
-/** A list of weekdays, de-duplicated and in week order. An empty list is a value: it clears the days. */
-function readDays(value, field) {
+/** A list of unique configuration IDs in display order. An empty list is a value: it clears the days. */
+function readDays(builder, value, field) {
   if (!isGiven(value)) return undefined;
-  if (!Array.isArray(value)) throw new Error(`${field} must be a list of days, e.g. ["SATURDAY", "SUNDAY"].`);
-  const days = new Set(value.map((entry) => readDay(entry)));
-  return DAYS.filter((day) => days.has(day));
+  if (!Array.isArray(value)) throw new Error(`${field} must be a list of configuration IDs.`);
+  const days = new Set(value.map((entry) => readDay(builder, entry)));
+  return dayKeys(builder).filter((day) => days.has(day));
 }
 
 /** Drops the fields a canonical operation leaves unset. */
@@ -124,7 +124,7 @@ function compact(operation) {
 // WORDING
 // -------------------------------------------------------------
 
-const dayLabel = (day) => day.charAt(0) + day.slice(1).toLowerCase();
+const dayLabel = (builder, day) => configurationNames(builder)[day];
 
 function describeAmount(ingredient) {
   if (ingredient.isAuto) {
@@ -146,8 +146,10 @@ function describeIngredient(ingredient) {
 
 const describeStatus = (disabled) => (disabled ? 'Inactive' : 'Active');
 
-/** "Sat, Sun" — the weekdays a meal is switched off on, '' when it is on every day. */
-const describeDaysOff = (days) => DAYS.filter((day) => (days || []).includes(day)).map((day) => dayLabel(day).slice(0, 3)).join(', ');
+function describeDaysOff(builder, days) {
+  const names = configurationNames(builder);
+  return Object.keys(names).filter(key => (days || []).includes(key)).map(key => names[key]).join(', ');
+}
 
 const describeCookQuantity = (mode) => COOK_QUANTITY_LABELS[mode || 'daily'] || String(mode);
 
@@ -202,7 +204,7 @@ function mealName(builder, mealId) {
 function ingredientList(builder, day, meal) {
   if (!day) return { list: meal.ingredients, where: displayName(meal.name) };
   if (!builder.dailyVariables[day]) builder.dailyVariables[day] = [];
-  return { list: builder.dailyVariables[day], where: `${dayLabel(day)} · ${displayName(meal.name)}` };
+  return { list: builder.dailyVariables[day], where: `${dayLabel(builder, day)} · ${displayName(meal.name)}` };
 }
 
 /**
@@ -225,12 +227,12 @@ function findIngredient(builder, day, meal, name) {
   if (matches.length === 0) {
     const names = list.map((ingredient) => `${displayName(ingredient.name)} (${mealName(builder, ownerOf(ingredient))})`).join(', ') || 'none';
     const scope = meal ? ` for "${displayName(meal.name)}"` : '';
-    throw new Error(`${dayLabel(day)} has no daily ingredient named "${name}"${scope}. ${dayLabel(day)}'s ingredients: ${names}.`);
+    throw new Error(`${dayLabel(builder, day)} has no daily ingredient named "${name}"${scope}. ${dayLabel(builder, day)}'s ingredients: ${names}.`);
   }
   if (matches.length > 1) {
     throw new Error(meal
-      ? `${dayLabel(day)} lists "${name}" for "${displayName(meal.name)}" more than once, so it cannot be picked by name.`
-      : `${dayLabel(day)} has "${name}" for more than one meal; name the meal it belongs to.`);
+      ? `${dayLabel(builder, day)} lists "${name}" for "${displayName(meal.name)}" more than once, so it cannot be picked by name.`
+      : `${dayLabel(builder, day)} has "${name}" for more than one meal; name the meal it belongs to.`);
   }
   return { list, index: list.indexOf(matches[0]) };
 }
@@ -364,7 +366,7 @@ function updateTargets(builder, operation) {
 }
 
 /** Meal fields shared by update_meal and add_meal, parsed. */
-function readMealFields(operation) {
+function readMealFields(builder, operation) {
   const cookQuantityMode = isGiven(operation.cookQuantityMode) && operation.cookQuantityMode !== ''
     ? String(operation.cookQuantityMode).trim()
     : undefined;
@@ -375,7 +377,7 @@ function readMealFields(operation) {
     name: readText(operation.name, 'name', MAX_NAME_CHARS),
     mealsPerDay: readNumber(operation.mealsPerDay, 'mealsPerDay', { min: 1, max: 12, integer: true }),
     disabled: readBoolean(operation.disabled, 'disabled'),
-    disabledDays: readDays(operation.disabledDays, 'disabledDays'),
+    disabledDays: readDays(builder, operation.disabledDays, 'disabledDays'),
     cookQuantityMode,
     prepMethod: readText(operation.prepMethod, 'prepMethod', MAX_PREP_CHARS)
   };
@@ -388,7 +390,7 @@ function assertUniqueMealName(builder, name, except) {
 
 function updateMeal(builder, operation) {
   const meal = findMeal(builder, operation.meal);
-  const fields = readMealFields(operation);
+  const fields = readMealFields(builder, operation);
   if (fields.name === '') throw new Error('name cannot be empty.');
   if (fields.name !== undefined) assertUniqueMealName(builder, fields.name, meal);
 
@@ -400,7 +402,7 @@ function updateMeal(builder, operation) {
   pushChange(changes, where, 'Name', displayName(meal.name), displayName(after.name));
   pushChange(changes, where, 'Meals per day', String(meal.mealsPerDay ?? 1), String(after.mealsPerDay ?? 1));
   pushChange(changes, where, 'Status', describeStatus(meal.disabled), describeStatus(after.disabled));
-  pushChange(changes, where, 'Days off', describeDaysOff(meal.disabledDays), describeDaysOff(after.disabledDays));
+  pushChange(changes, where, 'Days off', describeDaysOff(builder, meal.disabledDays), describeDaysOff(builder, after.disabledDays));
   pushChange(changes, where, 'Cook quantity', describeCookQuantity(meal.cookQuantityMode), describeCookQuantity(after.cookQuantityMode));
   pushChange(changes, where, 'Prep method', displayName(meal.prepMethod), displayName(after.prepMethod));
   if (changes.length === 0) throw new Error(`Nothing to change: "${where}" already has those values.`);
@@ -410,7 +412,7 @@ function updateMeal(builder, operation) {
 }
 
 function addMeal(builder, operation) {
-  const fields = readMealFields(operation);
+  const fields = readMealFields(builder, operation);
   const name = readText(operation.name, 'name', MAX_NAME_CHARS, { required: true });
   assertUniqueMealName(builder, name);
 
@@ -442,7 +444,7 @@ function addMeal(builder, operation) {
 
   const details = [`${meal.mealsPerDay}× a day`, describeCookQuantity(meal.cookQuantityMode).toLowerCase()];
   if (meal.disabled) details.push('inactive');
-  if (meal.disabledDays) details.push(`off on ${describeDaysOff(meal.disabledDays)}`);
+  if (meal.disabledDays) details.push(`off on ${describeDaysOff(builder, meal.disabledDays)}`);
   return {
     operation: compact({ action: 'add_meal', ...fields, name, id }),
     changes: [{ kind: 'add', where: name, field: 'Meal', before: '', after: `New meal · ${details.join(' · ')}` }]
@@ -466,13 +468,13 @@ function removeMeal(builder, operation) {
 
   // Its daily ingredients go with it, as when the meal is deleted in the
   // builder: left behind they would show there but never reach the prompt.
-  const days = Object.keys(builder.dailyVariables).sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
+  const days = dayKeys(builder);
   for (const day of days) {
     const list = builder.dailyVariables[day] || [];
     const removed = list.filter((ingredient) => ownerOf(ingredient) === meal.id);
     if (removed.length === 0) continue;
     builder.dailyVariables[day] = list.filter((ingredient) => ownerOf(ingredient) !== meal.id);
-    const dayWhere = DAYS.includes(day) ? `${dayLabel(day)} · ${where}` : `${day} · ${where}`;
+    const dayWhere = `${dayLabel(builder, day)} · ${where}`;
     for (const ingredient of removed) {
       changes.push({ kind: 'remove', where: dayWhere, field: 'Ingredient', before: describeIngredient(ingredient), after: '' });
     }
@@ -482,7 +484,7 @@ function removeMeal(builder, operation) {
 }
 
 function addIngredient(builder, operation) {
-  const day = readDay(operation.day);
+  const day = readDay(builder, operation.day);
   const meal = findMeal(builder, operation.meal);
   const name = readText(operation.name, 'name', MAX_NAME_CHARS, { required: true });
   const { list, where } = ingredientList(builder, day, meal);
@@ -506,7 +508,7 @@ function addIngredient(builder, operation) {
 
 /** The ingredient an update or remove names, with the meal that owns it. */
 function locateIngredient(builder, operation, action) {
-  const day = readDay(operation.day);
+  const day = readDay(builder, operation.day);
   const meal = isGiven(operation.meal) && operation.meal !== '' ? findMeal(builder, operation.meal) : null;
   if (!day && !meal) throw new Error(`${action} needs meal, plus day for a daily ingredient.`);
   const name = readText(operation.ingredient, 'ingredient', MAX_NAME_CHARS, { required: true });
@@ -522,12 +524,12 @@ function locateIngredient(builder, operation, action) {
 function updateIngredient(builder, operation) {
   const { day, list, index, ingredient, owner, ownerName } = locateIngredient(builder, operation, 'update_ingredient');
   const where = day
-    ? `${dayLabel(day)} · ${ownerName} · ${displayName(ingredient.name)}`
+    ? `${dayLabel(builder, day)} · ${ownerName} · ${displayName(ingredient.name)}`
     : `${ownerName} · ${displayName(ingredient.name)}`;
 
   const next = applyIngredientFields(ingredient, operation);
   if (!sameName(next.name, ingredient.name) && hasNamesake(list, next.name, ownerOf(ingredient), day, ingredient)) {
-    throw new Error(`${day ? `${dayLabel(day)} · ${ownerName}` : ownerName} already has an ingredient named "${next.name}".`);
+    throw new Error(`${day ? `${dayLabel(builder, day)} · ${ownerName}` : ownerName} already has an ingredient named "${next.name}".`);
   }
 
   const changes = ingredientChanges(where, ingredient, next);
@@ -557,7 +559,7 @@ function removeIngredient(builder, operation) {
     operation: compact({ action: 'remove_ingredient', meal: owner ? owner.id : undefined, day, ingredient: displayName(ingredient.name) }),
     changes: [{
       kind: 'remove',
-      where: day ? `${dayLabel(day)} · ${ownerName}` : ownerName,
+      where: day ? `${dayLabel(builder, day)} · ${ownerName}` : ownerName,
       field: 'Ingredient',
       before: describeIngredient(ingredient),
       after: ''
@@ -617,6 +619,7 @@ function applyBuilderOperations(builder, operations) {
   const working = JSON.parse(JSON.stringify({
     global: builder.global || {},
     meals: builder.meals || [],
+    dayNames: builder.dayNames,
     dailyVariables: builder.dailyVariables || {}
   }));
   const canonical = [];
@@ -661,7 +664,6 @@ function isBuilderSnapshot(value) {
 
 module.exports = {
   ACTIONS,
-  DAYS,
   applyBuilderOperations,
   formatChange,
   isBuilderSnapshot

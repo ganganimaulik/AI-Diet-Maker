@@ -199,7 +199,7 @@ export const renderMarkdown = (md: string) => {
 export function parseCookPlanDays(cookPlan: string) {
   if (!cookPlan) return [];
 
-  const dayRegex = /###\s*(MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)[^\n]*/i;
+  const dayRegex = /^###\s+(.+)/i;
   const lines = cookPlan.split('\n');
   const days: { day: string, heading: string, content: string[] }[] = [];
   let currentDay: typeof days[0] | null = null;

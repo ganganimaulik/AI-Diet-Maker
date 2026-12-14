@@ -8,6 +8,7 @@ interface IngredientEditorRowProps {
   mealOptions?: Meal[];
   /** The weekday a daily-variables row belongs to, to warn when its meal is off that day. */
   day?: string;
+  configurationName?: string;
   /**
    * Whether the ingredient library prices this name. Leave undefined while the
    * library is still loading, or when the row's meal is not sent to the AI.
@@ -28,7 +29,7 @@ interface IngredientEditorRowProps {
  * areas: a stacked card on phones, a single dense row from lg up. The DOM
  * order never changes between the two.
  */
-export default function IngredientEditorRow({ ingredient: ing, mealOptions, day, hasLibraryEntry, onAddToLibrary, onField, onRemove }: IngredientEditorRowProps) {
+export default function IngredientEditorRow({ ingredient: ing, mealOptions, day, configurationName, hasLibraryEntry, onAddToLibrary, onField, onRemove }: IngredientEditorRowProps) {
   const isDailyVariant = !!mealOptions;
 
   // The prompt compiler only keeps daily variables owned by a live meal that
@@ -42,7 +43,7 @@ export default function IngredientEditorRow({ ingredient: ing, mealOptions, day,
       : ownerMeal.disabled
         ? `"${ownerMeal.name}" is disabled`
         : day && (ownerMeal.disabledDays || []).includes(day)
-          ? `"${ownerMeal.name}" is off on ${day.charAt(0)}${day.slice(1).toLowerCase()}`
+          ? `"${ownerMeal.name}" is off for ${configurationName}`
           : '';
 
   // A name the library cannot price gets no reference row in the prompt, so

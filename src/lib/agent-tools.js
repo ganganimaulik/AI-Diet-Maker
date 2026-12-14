@@ -35,7 +35,7 @@ const {
 const { computeConfigHash } = require('./compute-config-hash.js');
 const { loadIngredientLibrary } = require('./ingredient-store.js');
 
-const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const { configurationNames, isDayKey, labelPlan } = require('./configurations.js');
 
 /** Documents per db_query call, and the ceiling a caller can ask for. */
 const DEFAULT_LIMIT = 10;
@@ -89,17 +89,17 @@ const COLLECTIONS = {
   plans: {
     model: CachedResponse,
     description:
-      "One document per weekday. The generated diet plan markdown for that day. responseText is truncated here — use get_day_plan to read a plan in full."
+      "One document per configuration. The generated diet plan markdown for that day. responseText is truncated here — use get_day_plan to read a plan in full."
   },
   verifications: {
     model: VerificationResult,
     description:
-      "One document per weekday. The verdict on that day's plan: recomputed calorie/macro/sodium totals, what the plan claimed, and any issues found."
+      "One document per configuration. The verdict on that day's plan: recomputed calorie/macro/sodium totals, what the plan claimed, and any issues found."
   },
   generation_jobs: {
     model: GenerationJob,
     description:
-      'One document per weekday. Status of the most recent plan generation run, including each automatic verification attempt and why a plan was regenerated.'
+      'One document per configuration. Status of the most recent plan generation run, including each automatic verification attempt and why a plan was regenerated.'
   },
   scheduler: {
     model: Scheduler,
@@ -204,9 +204,7 @@ function resolveCollection(name) {
 
 function normalizeDay(value) {
   const day = String(value || '').trim().toUpperCase();
-  if (!DAYS.includes(day)) {
-    throw new Error(`Unknown day "${value}". Use one of: ${DAYS.join(', ')}.`);
-  }
+  if (!isDayKey(day)) throw new Error('Use the configuration ID from list_days.');
   return day;
 }
 
@@ -305,7 +303,7 @@ async function toolGetDietConfig(_args, context = {}) {
 
   const clean = sanitize(onScreen ? onScreen.snapshot : config);
   const notes = [
-    'Ingredients with isAuto=true have their weight solved by the plan generator within minGrams/maxGrams; the rest are fixed. Weights are whole-day totals. A meal or ingredient with disabled=true is excluded from plans. A meal listing weekdays in disabledDays is excluded from those days\' plans only, along with the daily ingredients that belong to it.'
+    'Ingredients with isAuto=true have their weight solved by the plan generator within minGrams/maxGrams; the rest are fixed. Weights are whole-day totals. A meal or ingredient with disabled=true is excluded from plans. A meal listing configuration IDs in disabledDays is excluded from those days\' plans only, along with the daily ingredients that belong to it.'
   ];
   if (onScreen) {
     notes.push(onScreen.hasUnsavedChanges
@@ -318,6 +316,7 @@ async function toolGetDietConfig(_args, context = {}) {
     hasUnsavedChanges: onScreen ? onScreen.hasUnsavedChanges : undefined,
     targets: clean.global || {},
     meals: clean.meals || [],
+    configurations: configurationNames(clean),
     dailyVariables: clean.dailyVariables || {},
     selectedGenerationDay: config ? config.selectedGenerationDay || '' : '',
     updatedAt: config && config.updatedAt ? new Date(config.updatedAt).toISOString() : null,
@@ -366,8 +365,10 @@ async function toolGetDayPlan(args) {
     loadIngredientLibrary()
   ]);
 
+  const name = configurationNames(config)[day];
+  if (!name) throw new Error('Unknown configuration. Check list_days.');
   if (!plan) {
-    return { day, hasPlan: false, note: `No plan has been generated for ${day} yet.` };
+    return { day, name, hasPlan: false, note: `No plan has been generated for ${name} yet.` };
   }
 
   const planStale = staleness(config, day, plan.configHash, library);
@@ -382,7 +383,8 @@ async function toolGetDayPlan(args) {
     generatedAt: plan.generatedAt ? new Date(plan.generatedAt).toISOString() : null,
     isStale: planStale,
     staleNote: planStale ? 'The diet config or the ingredient library changed after this plan was generated, so it no longer matches the current setup.' : undefined,
-    planMarkdown: plan.responseText || '',
+    name,
+    planMarkdown: labelPlan(plan.responseText || '', name),
     verification: summarizeVerification(verdict, verdictStale)
   });
 }
@@ -399,11 +401,11 @@ async function toolListDays() {
   const verdictByDay = new Map(verdicts.map((verdict) => [verdict.day, verdict]));
 
   return {
-    days: DAYS.map((day) => {
+    days: Object.entries(configurationNames(config)).map(([day, name]) => {
       const plan = planByDay.get(day);
       const verdict = verdictByDay.get(day);
       return {
-        day,
+        day, name,
         hasPlan: !!plan,
         generatedAt: plan && plan.generatedAt ? new Date(plan.generatedAt).toISOString() : null,
         isStale: plan ? staleness(config, day, plan.configHash, library) : null,
@@ -436,7 +438,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'list_days',
     description:
-      'Overview of all seven weekdays: whether a plan exists, when it was generated, whether it still matches the current config, and its verification verdict. Cheap orientation before a deeper read.',
+      'Overview of all configurations: whether a plan exists, when it was generated, whether it still matches the current config, and its verification verdict. Cheap orientation before a deeper read.',
     parameters: { type: 'object', properties: {}, required: [] },
     run: toolListDays
   },
@@ -450,14 +452,13 @@ const TOOL_DEFINITIONS = [
   {
     name: 'get_day_plan',
     description:
-      "Read one weekday's generated plan in full, plus its verification verdict with recomputed calorie, macro and sodium/potassium totals. Use this whenever the question is about what a specific day's plan actually says.",
+      "Read one configuration's generated plan in full, plus its verification verdict with recomputed calorie, macro and sodium/potassium totals. Use this whenever the question is about what a specific day's plan actually says.",
     parameters: {
       type: 'object',
       properties: {
         day: {
           type: 'string',
-          description: 'Weekday name.',
-          enum: DAYS
+          description: 'Configuration ID from list_days.'
         }
       },
       required: ['day']
@@ -553,7 +554,6 @@ async function runTool(name, args, context = {}) {
 }
 
 module.exports = {
-  DAYS,
   TOOL_SCHEMAS,
   runTool,
   // Exported for tests / reuse.

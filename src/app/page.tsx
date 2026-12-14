@@ -1,7 +1,8 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { compilePromptText } from '@/lib/compile-prompt';
-import { Config, DayOutput, DayProgress, GenerationJob, VerificationAttempt, VerificationIssue, DEFAULT_CONFIG, normalizeConfig, stableStringify, DAYS_OF_WEEK } from '@/lib/types';
+import { configurationNames, isDayKey, labelPlan } from '@/lib/configurations';
+import { Config, DayOutput, DayProgress, GenerationJob, VerificationAttempt, VerificationIssue, DEFAULT_CONFIG, normalizeConfig, stableStringify } from '@/lib/types';
 import { useConfigActions } from '@/hooks/useConfigActions';
 import { useWhatsApp } from '@/hooks/useWhatsApp';
 import { useDietCache } from '@/hooks/useDietCache';
@@ -82,7 +83,7 @@ const normalizeGenerationJob = (value: unknown): GenerationJob | null => {
     typeof job.jobId !== 'string' ||
     typeof job.day !== 'string' ||
     !job.jobId ||
-    !DAYS_OF_WEEK.includes(job.day) ||
+    !isDayKey(job.day) ||
     !['queued', 'running', 'completed', 'failed', 'cancelled'].includes(job.status || '')
   ) {
     return null;
@@ -127,12 +128,13 @@ const sameJobProgress = (a: GenerationJob | undefined, b: GenerationJob): boolea
 
 export default function Home() {
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
+  const names = configurationNames(config);
   const [savedConfig, setSavedConfig] = useState<Config | null>(null);
   const [isMounted, setIsMounted] = useState(false);
   const [currentView, setCurrentView] = useState<'planner' | 'assistant' | 'connections'>('planner');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('builder');
   const [activeTab, setActiveTab] = useState<string>('global');
-  const [activeDay, setActiveDay] = useState<string>('MONDAY');
+  const selectConfiguration = (day: string) => setConfig(prev => ({ ...prev, selectedGenerationDay: day }));
 
   // Custom prompt override state
   const [customPrompt, setCustomPrompt] = useState('');
@@ -207,9 +209,9 @@ export default function Home() {
   // tab it changed, so what came back is on screen.
   const builderHistory = useBuilderHistory(config, setConfig, ({ tab, day }) => {
     // A meal switched on or off for a day shows on the meal's tab and on that
-    // day's, so undoing it from Daily Variables stays there.
+    // day's, so undoing it from Configurations stays there.
     setActiveTab(current => (day && current === 'daily' ? 'daily' : tab));
-    if (day) setActiveDay(day);
+    if (day) selectConfiguration(day);
   });
 
   const verification = useVerification(isAuthenticatedState);
@@ -357,7 +359,7 @@ export default function Home() {
       setCurrentView('planner');
       setLayoutMode('builder');
       setActiveTab(tab === 'global' || tab === 'daily' || config.meals.some(meal => meal.id === tab) ? tab : 'global');
-      if (day) setActiveDay(day);
+      if (day) selectConfiguration(day);
     }
   });
 
@@ -748,7 +750,7 @@ export default function Home() {
           } catch (error) {
             // A transient network failure must not turn a still-running durable
             // server job into a client-side generation failure.
-            console.warn(`Unable to poll generation job for ${day}; retrying.`, error);
+            console.warn(`Unable to poll generation job for ${names[day]}; retrying.`, error);
             continue;
           }
 
@@ -1046,7 +1048,7 @@ export default function Home() {
   // Only days that actually have a cached plan can be checked.
   const handleVerifyAllDays = async () => {
     if (!(await ensureConfigSaved())) return;
-    const days = DAYS_OF_WEEK.filter(day => cacheStatus[day]);
+    const days = Object.keys(names).filter(day => cacheStatus[day]);
     if (days.length === 0) return;
     if (layoutMode === 'builder') setLayoutMode('results');
     await verification.verifyDays(days);
@@ -1092,7 +1094,7 @@ export default function Home() {
         if (res.status === 409) return;
         const errorMessage = data && typeof data === 'object' && 'error' in data
           ? String((data as { error: unknown }).error)
-          : `Unable to cancel generation for ${day}.`;
+          : `Unable to cancel generation for ${names[day]}.`;
         throw new Error(errorMessage);
       }
 
@@ -1109,7 +1111,7 @@ export default function Home() {
         // start one so the terminal cancelled state actually clears the UI.
         if (isActiveJob(job) && !pollingJobsRef.current[day]) {
           void trackGenerationJob(job).catch(error => {
-            console.error(`Error tracking cancelled generation for ${day}:`, error);
+            console.error(`Error tracking cancelled generation for ${names[day]}:`, error);
           });
         }
       } else {
@@ -1117,17 +1119,17 @@ export default function Home() {
       }
       finishBatchDay(day);
     } catch (e) {
-      console.error(`Error cancelling generation for ${day}:`, e);
+      console.error(`Error cancelling generation for ${names[day]}:`, e);
     }
   };
 
   // Cancel every day currently in flight (batch cancel from the controls).
   const handleCancelAllGenerations = async () => {
-    const busyDays = DAYS_OF_WEEK.filter(day => isDayBusy(day));
+    const busyDays = Object.keys(names).filter(day => isDayBusy(day));
     await Promise.all(busyDays.map(day => handleCancelGeneration(day)));
   };
 
-  // Parallel AI Generation for all 7 days
+  // Parallel AI Generation for all configurations
   const handleGenerateAllDays = async () => {
     if (isBatchGenerating) return;
 
@@ -1186,7 +1188,7 @@ export default function Home() {
     setConfigErrorMsg('');
 
     // A day already generating on its own keeps running; don't duplicate it
-    const daysToRun = DAYS_OF_WEEK.filter(day => !isDayBusy(day));
+    const daysToRun = Object.keys(names).filter(day => !isDayBusy(day));
     // Launching a batch supersedes any earlier cancel intent for these days.
     daysToRun.forEach(day => cancelRequestedDaysRef.current.delete(day));
     daysToRun.forEach(day => batchDaysRef.current.add(day));
@@ -1245,14 +1247,14 @@ export default function Home() {
         if (!res.ok) {
           const errorMessage = data && typeof data === 'object' && 'error' in data
             ? String((data as { error: unknown }).error)
-            : `Failed generation for ${day}`;
+            : `Failed generation for ${names[day]}`;
           throw new Error(errorMessage);
         }
 
         const job = data && typeof data === 'object' && 'job' in data
           ? normalizeGenerationJob((data as { job: unknown }).job)
           : null;
-        if (!job) throw new Error(`Server did not return a valid generation job for ${day}.`);
+        if (!job) throw new Error(`Server did not return a valid generation job for ${names[day]}.`);
 
         // Cancelled while the POST was in flight: cancel the freshly queued
         // job instead of starting to track it.
@@ -1263,10 +1265,10 @@ export default function Home() {
 
         await trackGenerationJob(job);
       } catch (err) {
-        console.error(`Error generating ${day}:`, err);
+        console.error(`Error generating ${names[day]}:`, err);
         setDayErrors(prev => ({
           ...prev,
-          [day]: err instanceof Error && err.message ? err.message : `Failed to generate ${day}.`
+          [day]: err instanceof Error && err.message ? err.message : `Failed to generate ${names[day]}.`
         }));
         markDayProgress(day, 'error');
       } finally {
@@ -1363,6 +1365,7 @@ export default function Home() {
 
             <div className="builder-layout">
               <BuilderSidebar
+                names={names}
                 meals={config.meals}
                 activeTab={activeTab}
                 setActiveTab={openBuilderTab}
@@ -1378,6 +1381,7 @@ export default function Home() {
 
                 {selectedMeal && (
                   <MealEditorTab
+                    names={names}
                     meal={selectedMeal}
                     canDelete={config.meals.length > 1}
                     actions={actions}
@@ -1389,8 +1393,9 @@ export default function Home() {
                 {activeTab === 'daily' && (
                   <DailyVariablesTab
                     config={config}
-                    activeDay={activeDay}
-                    setActiveDay={setActiveDay}
+                    names={names}
+                    activeDay={currentDay}
+                    setActiveDay={selectConfiguration}
                     actions={actions}
                     libraryLookup={libraryLookup}
                     onAddToLibrary={addToLibrary}
@@ -1416,8 +1421,9 @@ export default function Home() {
                 )}
 
                 <GenerationControls
+                  names={names}
                   config={config}
-                  setSelectedGenerationDay={(day) => setConfig(prev => ({ ...prev, selectedGenerationDay: day }))}
+                  setSelectedGenerationDay={selectConfiguration}
                   cacheStatus={cacheStatus}
                   currentCacheDay={getCurrentCacheDay()}
                   isGenerating={isGenerating}
@@ -1443,10 +1449,11 @@ export default function Home() {
 
           {/* Right Column: AI Outputs */}
           <OutputPanel
+            names={names}
             selectedDay={config.selectedGenerationDay || 'MONDAY'}
-            onSelectDay={(day) => setConfig(prev => ({ ...prev, selectedGenerationDay: day }))}
+            onSelectDay={selectConfiguration}
             cacheStatus={cacheStatus}
-            outputText={outputText}
+            outputText={labelPlan(outputText, names[currentDay])}
             thinkingText={thinkingText}
             outputTab={outputTab}
             setOutputTab={setOutputTab}

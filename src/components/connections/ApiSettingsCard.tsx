@@ -1,5 +1,6 @@
 'use client';
 import { Dispatch, SetStateAction, useEffect, useState } from 'react';
+import { dayKeys } from '@/lib/configurations';
 import { Config } from '@/lib/types';
 import { getReasoningEffortsForModel } from '@/lib/fireworks-helpers';
 import { modelsForProvider, PROVIDER_LABELS } from '@/lib/model-options';
@@ -460,8 +461,8 @@ export default function ApiSettingsCard({ config, setConfig, isSavingConfig, onS
             <p className="note-text">
               A rejected plan is regenerated with the checker&apos;s exact findings appended to the
               prompt, and the retries stop as soon as the arithmetic pass comes back clean. Each
-              retry is a full plan generation, so &ldquo;Generate All 7 Days&rdquo; can cost up to{' '}
-              {7 * (1 + autoRetryLimit)} generations in the worst case. If the budget runs out, the
+              retry is a full plan generation, so &ldquo;Generate All&rdquo; can cost up to{' '}
+              {dayKeys(config).length * (1 + autoRetryLimit)} generations in the worst case. If the budget runs out, the
               last plan is kept and its failing verdict is shown on the day.
             </p>
           </div>

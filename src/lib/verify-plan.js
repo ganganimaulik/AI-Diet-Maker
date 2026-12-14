@@ -141,8 +141,8 @@ function parsePlan(text, day) {
 
   // Part 2 opens with the cook template's "### DAY: variant" heading. Splitting
   // there beats splitting on the first '---', which some runs put mid-Part-1.
-  const dayHeading = new RegExp(`^#{0,6}\\s*\\*{0,2}${day}\\s*:`, 'i');
-  let splitAt = lines.findIndex((line) => dayHeading.test(line.trim()) && !/sodium|potassium/i.test(line));
+  const dayHeading = new RegExp(`^#{0,6}\\s*\\*{0,2}(?:Plan|${day})\\s*:`, 'i');
+  let splitAt = lines.findIndex((line) => dayHeading.test(line.trim()) && !/total sodium:/i.test(line));
   if (splitAt === -1) splitAt = lines.length;
 
   const part1Lines = lines.slice(0, splitAt);

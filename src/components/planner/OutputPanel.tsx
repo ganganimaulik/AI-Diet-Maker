@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { DayProgress, DayVerification, GenerationJob, DAYS_OF_WEEK } from '@/lib/types';
+import { DayProgress, DayVerification, GenerationJob } from '@/lib/types';
 import { CacheEntryStatus } from '@/hooks/useDietCache';
 import { renderMarkdown, getCookPlanOnly, parseCookPlanDays } from '@/lib/markdown';
 import VerificationReport from './VerificationReport';
@@ -8,6 +8,7 @@ import VerificationReport from './VerificationReport';
 export type OutputTab = 'user' | 'cook' | 'thoughts' | 'verify';
 
 interface OutputPanelProps {
+  names: Record<string, string>;
   selectedDay: string;
   onSelectDay: (day: string) => void;
   cacheStatus: Record<string, CacheEntryStatus>;
@@ -93,7 +94,7 @@ function DayCopyButton({ text }: { text: string }) {
             <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
           </svg>
-          Copy Day
+          Copy plan
         </>
       )}
     </button>
@@ -123,19 +124,18 @@ function attemptLabel(job: GenerationJob | undefined): string {
 
 /** Chip colouring for one day, driven by its cache entry and live progress. */
 function dayChipState(status: CacheEntryStatus | undefined, progress: DayProgress | undefined, day: string) {
-  const abbr = day.substring(0, 3);
   if (progress === 'queued') {
-    return { bg: 'rgba(234, 179, 8, 0.18)', color: '#facc15', label: `⏳ ${abbr}`, busy: true };
+    return { bg: 'rgba(234, 179, 8, 0.18)', color: '#facc15', label: `⏳ ${day}`, busy: true };
   }
   if (progress === 'verifying') {
-    return { bg: 'rgba(103, 232, 249, 0.18)', color: '#67e8f9', label: `🔍 ${abbr}`, busy: true };
+    return { bg: 'rgba(103, 232, 249, 0.18)', color: '#67e8f9', label: `🔍 ${day}`, busy: true };
   }
   const busy = progress === 'generating' || progress === 'checking';
-  if (busy) return { bg: 'rgba(192, 132, 252, 0.2)', color: '#c084fc', label: `⌛ ${abbr}`, busy };
-  if (progress === 'error') return { bg: 'rgba(244, 63, 94, 0.2)', color: '#fda4af', label: `❌ ${abbr}`, busy };
-  if (status?.isValid) return { bg: 'rgba(34, 197, 94, 0.15)', color: '#4ade80', label: `✓ ${abbr}`, busy };
-  if (status) return { bg: 'rgba(245, 158, 11, 0.15)', color: '#fcd34d', label: `! ${abbr}`, busy };
-  return { bg: 'rgba(255,255,255,0.03)', color: 'var(--text-muted)', label: abbr, busy };
+  if (busy) return { bg: 'rgba(192, 132, 252, 0.2)', color: '#c084fc', label: `⌛ ${day}`, busy };
+  if (progress === 'error') return { bg: 'rgba(244, 63, 94, 0.2)', color: '#fda4af', label: `❌ ${day}`, busy };
+  if (status?.isValid) return { bg: 'rgba(34, 197, 94, 0.15)', color: '#4ade80', label: `✓ ${day}`, busy };
+  if (status) return { bg: 'rgba(245, 158, 11, 0.15)', color: '#fcd34d', label: `! ${day}`, busy };
+  return { bg: 'rgba(255,255,255,0.03)', color: 'var(--text-muted)', label: day, busy };
 }
 
 function formatErrorMessage(msg: string): string {
@@ -158,6 +158,7 @@ function formatErrorMessage(msg: string): string {
 }
 
 export default function OutputPanel({
+  names,
   selectedDay,
   onSelectDay,
   cacheStatus,
@@ -182,6 +183,7 @@ export default function OutputPanel({
   verifyErrors,
   onVerifyDay
 }: OutputPanelProps) {
+  const currentName = names[selectedDay];
   const isCurrentDayQueued = dayProgress[selectedDay] === 'queued';
   const isCurrentDayVerifying = dayProgress[selectedDay] === 'verifying';
   const isCurrentDayBusy = isGenerating
@@ -198,14 +200,15 @@ export default function OutputPanel({
 
   return (
     <section className="glass-panel output-panel" style={{ display: hidden ? 'none' : 'flex' }}>
+      <h2 className="configuration-title">{currentName}</h2>
       {/* Day switcher toolbar — scrolls sideways on phones, wraps on desktop */}
       <div className="output-toolbar">
         <div className="day-chip-row">
-          <span className="day-chip-row__label">Day:</span>
-          {DAYS_OF_WEEK.map(day => {
+          <span className="day-chip-row__label">Configuration</span>
+          {Object.keys(names).map(day => {
             const status = cacheStatus[day];
             const isCurrent = day === selectedDay;
-            const { bg, color, label, busy } = dayChipState(status, dayProgress[day], day);
+            const { bg, color, label, busy } = dayChipState(status, dayProgress[day], names[day]);
             const hasPlan = !!status;
 
             return (
@@ -222,10 +225,10 @@ export default function OutputPanel({
                   onClick={() => onSelectDay(day)}
                   title={
                     dayProgress[day] === 'verifying'
-                      ? `${day}: verifying the generated plan${attemptLabel(dayJobs[day])}…`
+                      ? `${names[day]}: verifying the generated plan${attemptLabel(dayJobs[day])}…`
                       : busy
-                        ? `${day}: generating${attemptLabel(dayJobs[day])}…`
-                        : `${day}: ${status?.isValid ? 'Valid cache' : status ? 'Stale cache' : 'Not generated'}${dayVerifyTitle(verifications[day], !!verifyingDays[day])}`
+                        ? `${names[day]}: generating${attemptLabel(dayJobs[day])}…`
+                        : `${names[day]}: ${status?.isValid ? 'Valid cache' : status ? 'Stale cache' : 'Not generated'}${dayVerifyTitle(verifications[day], !!verifyingDays[day])}`
                   }
                 >
                   {label}
@@ -237,8 +240,8 @@ export default function OutputPanel({
                   <button
                     className="day-chip-regen day-chip-cancel"
                     onClick={() => onCancelDay(day)}
-                    title={`Cancel ${day} generation`}
-                    aria-label={`Cancel ${day} generation`}
+                    title={`Cancel ${names[day]} generation`}
+                    aria-label={`Cancel ${names[day]} generation`}
                   >
                     <CancelIcon size={12} />
                   </button>
@@ -248,10 +251,10 @@ export default function OutputPanel({
                     onClick={() => onRegenerateDay(day)}
                     title={
                       hasPlan
-                        ? `Regenerate ${day} — ignores the cached plan`
-                        : `Generate ${day}`
+                        ? `Regenerate ${names[day]} — ignores the cached plan`
+                        : `Generate ${names[day]}`
                     }
-                    aria-label={hasPlan ? `Regenerate ${day}` : `Generate ${day}`}
+                    aria-label={hasPlan ? `Regenerate ${names[day]}` : `Generate ${names[day]}`}
                   >
                     <RegenerateIcon size={12} />
                   </button>
@@ -267,10 +270,10 @@ export default function OutputPanel({
             <button
               className="btn-cancel btn-cancel--sm"
               onClick={() => onCancelDay(selectedDay)}
-              title={`Stop generating ${selectedDay}`}
+              title={`Stop generating ${currentName}`}
             >
               <CancelIcon size={12} />
-              Cancel {selectedDay.substring(0, 3)}
+              Cancel {currentName}
             </button>
           ) : !outputText ? (
             <button
@@ -280,20 +283,20 @@ export default function OutputPanel({
               {errorMsg ? (
                 <>
                   <RegenerateIcon size={12} />
-                  Retry {selectedDay.substring(0, 3)}
+                  Retry {currentName}
                 </>
               ) : (
-                `Generate ${selectedDay}`
+                `Generate ${currentName}`
               )}
             </button>
           ) : (
             <button
               className="btn-regenerate btn-regenerate--sm"
               onClick={() => onRegenerateDay(selectedDay)}
-              title={`Regenerate ${selectedDay} — ignores the cached plan`}
+              title={`Regenerate ${currentName} — ignores the cached plan`}
             >
               <RegenerateIcon size={13} />
-              Regenerate {selectedDay.substring(0, 3)}
+              Regenerate {currentName}
             </button>
           )}
 
@@ -305,10 +308,10 @@ export default function OutputPanel({
                 setOutputTab('verify');
                 onVerifyDay(selectedDay);
               }}
-              title={`Re-derive every number in the ${selectedDay} plan and compare it to what the plan claims`}
+              title={`Re-derive every number in the ${currentName} plan and compare it to what the plan claims`}
             >
               {isVerifyingDay ? <div className="spinner spinner--inline"></div> : <VerifyIcon size={12} />}
-              Verify {selectedDay.substring(0, 3)}
+              Verify {currentName}
             </button>
           )}
         </div>
@@ -335,7 +338,7 @@ export default function OutputPanel({
             onClick={() => setOutputTab('user')}
           >
             <span className="label-short">For Me</span>
-            <span className="label-long">Part 1: For Myself ({selectedDay})</span>
+            <span className="label-long">Part 1: For Myself</span>
           </button>
           <button
             role="tab"
@@ -344,7 +347,7 @@ export default function OutputPanel({
             onClick={() => setOutputTab('cook')}
           >
             <span className="label-short">For Cook</span>
-            <span className="label-long">Part 2: For Cook ({selectedDay})</span>
+            <span className="label-long">Part 2: For Cook</span>
           </button>
           <button
             role="tab"
@@ -356,7 +359,7 @@ export default function OutputPanel({
               Verify{verification ? (verification.ok ? ' ✓' : ` ✗${verification.errorCount}`) : ''}
             </span>
             <span className="label-long">
-              Verification ({selectedDay}){verification ? (verification.ok ? ' ✓' : ` — ${verification.errorCount} error(s)`) : ''}
+              Verification{verification ? (verification.ok ? ' ✓' : ` — ${verification.errorCount} error(s)`) : ''}
             </span>
           </button>
         </div>
@@ -364,20 +367,20 @@ export default function OutputPanel({
         {isCurrentDayQueued && (
           <div className="output-status" style={{ color: '#facc15' }}>
             <span style={{ fontSize: '0.85rem' }}>⏳</span>
-            <span style={{ opacity: 0.9 }}>{selectedDay} Queued (Waiting in line)...</span>
+            <span style={{ opacity: 0.9 }}>{currentName} Queued (Waiting in line)...</span>
           </div>
         )}
         {isCurrentDayVerifying && (
           <div className="output-status" style={{ color: '#67e8f9' }}>
             <div className="spinner spinner--xs"></div>
-            <span style={{ opacity: 0.9 }}>Verifying {selectedDay}{attemptLabel(currentJob)}...</span>
+            <span style={{ opacity: 0.9 }}>Verifying {currentName}{attemptLabel(currentJob)}...</span>
           </div>
         )}
         {isCurrentDayBusy && !isCurrentDayQueued && !isCurrentDayVerifying && (
           <div className="output-status">
             <div className="spinner spinner--xs"></div>
             <span style={{ opacity: 0.9 }}>
-              {currentJob && currentJob.generationAttempt > 1 ? 'Regenerating' : 'Generating'} {selectedDay}
+              {currentJob && currentJob.generationAttempt > 1 ? 'Regenerating' : 'Generating'} {currentName}
               {attemptLabel(currentJob)}...
             </span>
           </div>
@@ -385,7 +388,7 @@ export default function OutputPanel({
         {isBatchGenerating && !isCurrentDayBusy && (
           <div className="output-status">
             <div className="spinner spinner--xs"></div>
-            <span style={{ opacity: 0.9 }}>Generating All 7 Days...</span>
+            <span style={{ opacity: 0.9 }}>Generating All ({Object.keys(names).length})...</span>
           </div>
         )}
         {isCachedResponse && !isCurrentDayBusy && outputText && (
@@ -394,7 +397,7 @@ export default function OutputPanel({
               <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
               <path d="M22 4L12 14.01l-3-3"/>
             </svg>
-            {selectedDay} Cached
+            {currentName} Cached
           </div>
         )}
       </div>
@@ -402,7 +405,7 @@ export default function OutputPanel({
       {errorMsg && (
         <div className="error-banner">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.35rem' }}>
-            <div className="error-banner__title" style={{ margin: 0 }}>Generation Error ({selectedDay})</div>
+            <div className="error-banner__title" style={{ margin: 0 }}>Generation Error ({currentName})</div>
             <button
               className="btn-regenerate btn-regenerate--sm"
               disabled={isCurrentDayBusy}
@@ -410,7 +413,7 @@ export default function OutputPanel({
               style={{ padding: '0.2rem 0.6rem', fontSize: '0.75rem', cursor: 'pointer' }}
             >
               <RegenerateIcon size={12} />
-              Retry {selectedDay}
+              Retry {currentName}
             </button>
           </div>
           <div style={{ wordBreak: 'break-word', fontSize: '0.85rem' }}>
@@ -422,7 +425,7 @@ export default function OutputPanel({
       <div className="output-body">
         {activeTab === 'verify' ? (
           <VerificationReport
-            day={selectedDay}
+            day={currentName}
             verification={verification}
             isVerifying={isVerifyingDay}
             error={verifyErrors[selectedDay]}
@@ -437,7 +440,7 @@ export default function OutputPanel({
               <>
                 <div className="spinner"></div>
                 <p style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                  Verifying the {selectedDay} plan{attemptLabel(currentJob)}...
+                  Verifying the {currentName} plan{attemptLabel(currentJob)}...
                 </p>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                   Re-deriving every weight, calorie and mineral from the reference table
@@ -447,17 +450,17 @@ export default function OutputPanel({
               <>
                 <div className="queued-hourglass" style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>⏳</div>
                 <p style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                  Starting {selectedDay} generation...
+                  Starting {currentName} generation...
                 </p>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  All requested days are launched in parallel
+                  Your configuration is waiting for a generation slot.
                 </span>
               </>
             ) : (
               <>
                 <div className="spinner"></div>
                 <p style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                  {providerName} is calculating plan for {selectedDay}...
+                  {providerName} is calculating plan for {currentName}...
                 </p>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Using precision math constraints</span>
               </>
@@ -467,7 +470,7 @@ export default function OutputPanel({
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
             {activeTab === 'thoughts' && thinkingText && (
               <div className="thinking-box">
-                <div className="thinking-title">{providerName} Thinking Output ({selectedDay})</div>
+                <div className="thinking-title">{providerName} Thinking Output ({currentName})</div>
                 <div className="thinking-text">
                   {thinkingText}
                 </div>
@@ -484,7 +487,7 @@ export default function OutputPanel({
             {activeTab === 'cook' && (
               <div className="cook-plan">
                 <div className="cook-plan__head">
-                  <span>Copy-pasteable cook instructions for {selectedDay}</span>
+                  <span>Copy-pasteable cook instructions for {currentName}</span>
                 </div>
 
                 <div className="cook-plan__list">
@@ -507,12 +510,12 @@ export default function OutputPanel({
           <div className="placeholder-container">
             <div className="placeholder-icon">{errorMsg ? '⚠️' : '📋'}</div>
             <h3 className="placeholder-title">
-              {errorMsg ? `Generation Failed for ${selectedDay}` : `No Plan Generated for ${selectedDay} Yet`}
+              {errorMsg ? `Generation Failed for ${currentName}` : `No Plan Generated for ${currentName} Yet`}
             </h3>
             <p className="placeholder-text">
               {errorMsg
-                ? `An error occurred while calculating the diet plan for ${selectedDay}. Click below to retry.`
-                : `Tap below to generate a calculated diet plan for ${selectedDay}, or generate all 7 days at once.`}
+                ? `An error occurred while calculating the diet plan for ${currentName}. Click below to retry.`
+                : `Tap below to generate a calculated diet plan for ${currentName}, or generate all configurations at once.`}
             </p>
 
             <div className="placeholder-actions">
@@ -522,14 +525,14 @@ export default function OutputPanel({
                 onClick={() => errorMsg ? onRegenerateDay(selectedDay) : onGenerate(false)}
               >
                 {errorMsg ? <RegenerateIcon size={14} /> : null}
-                {errorMsg ? `Retry ${selectedDay} Plan` : `Generate ${selectedDay} Plan`}
+                {errorMsg ? `Retry ${currentName} Plan` : `Generate ${currentName} Plan`}
               </button>
               <button
                 className="btn-secondary btn-batch"
                 disabled={isBatchGenerating}
                 onClick={onGenerateAllDays}
               >
-                ⚡ Generate All 7 Days
+                ⚡ Generate All ({Object.keys(names).length})
               </button>
             </div>
           </div>

@@ -1,9 +1,10 @@
 // Undo/redo history for the Diet Builder, kept in localStorage so it survives
 // a page refresh.
-import { Config, DAYS_OF_WEEK } from '@/lib/types';
+import { Config } from '@/lib/types';
+import { dayKeys } from './configurations';
 
 /** The part of the config the Diet Builder edits — all an undo ever restores. */
-export type BuilderSnapshot = Pick<Config, 'global' | 'meals' | 'dailyVariables'>;
+export type BuilderSnapshot = Pick<Config, 'global' | 'meals' | 'dailyVariables' | 'dayNames'>;
 
 /**
  * The builder tab (and day, for daily variables) that shows a step's change.
@@ -43,6 +44,7 @@ interface Entry {
 export const toBuilderSnapshot = (config: Config): BuilderSnapshot => ({
   global: config.global,
   meals: config.meals,
+  dayNames: config.dayNames,
   dailyVariables: config.dailyVariables
 });
 
@@ -95,14 +97,14 @@ const locateChange = (from: BuilderSnapshot, to: BuilderSnapshot): BuilderLocati
     const onlyDaysChanged = !!before
       && canonicalJson({ ...before, disabledDays: null }) === canonicalJson({ ...meal, disabledDays: null });
     const day = onlyDaysChanged
-      ? DAYS_OF_WEEK.find(d => (before.disabledDays || []).includes(d) !== (meal.disabledDays || []).includes(d))
+      ? dayKeys(to).find(d => (before.disabledDays || []).includes(d) !== (meal.disabledDays || []).includes(d))
       : undefined;
     return day ? { tab: meal.id, day } : { tab: meal.id };
   }
   // ...while one that went away leaves no tab to open.
   if (to.meals.length < from.meals.length) return { tab: 'global' };
-  const day = DAYS_OF_WEEK.find(d =>
-    canonicalJson(from.dailyVariables[d] || []) !== canonicalJson(to.dailyVariables[d] || []));
+  const day = dayKeys(to).find(d =>
+    from.dayNames?.[d] !== to.dayNames?.[d] || canonicalJson(from.dailyVariables[d]) !== canonicalJson(to.dailyVariables[d]));
   if (day) return { tab: 'daily', day };
   return canonicalJson(from.global) !== canonicalJson(to.global) ? { tab: 'global' } : null;
 };

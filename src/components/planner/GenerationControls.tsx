@@ -1,9 +1,9 @@
 'use client';
-import { Config, DayProgress, DayVerification, GenerationJob, DAYS_OF_WEEK } from '@/lib/types';
-import { activeMealsForDay, getDayVariantName } from '@/lib/compile-prompt';
+import { Config, DayProgress, DayVerification, GenerationJob } from '@/lib/types';
 import { CacheEntryStatus } from '@/hooks/useDietCache';
 
 interface GenerationControlsProps {
+  names: Record<string, string>;
   config: Config;
   setSelectedGenerationDay: (day: string) => void;
   cacheStatus: Record<string, CacheEntryStatus>;
@@ -53,16 +53,16 @@ function attemptCounter(job: GenerationJob | undefined): string {
 
 /** Maps a day's cache/progress state onto a chip modifier and short label. */
 function dayChipState(status: CacheEntryStatus | undefined, progress: DayProgress | undefined, day: string) {
-  const abbr = day.substring(0, 3);
-  if (progress === 'verifying') return { cls: 'is-verifying', label: `🔍 ${abbr}` };
-  if (progress === 'generating' || progress === 'checking') return { cls: 'is-busy', label: `⌛ ${abbr}` };
-  if (progress === 'error') return { cls: 'is-error', label: `❌ ${abbr}` };
-  if (status?.isValid) return { cls: 'is-valid', label: `✓ ${abbr}` };
-  if (status) return { cls: 'is-stale', label: `! ${abbr}` };
-  return { cls: '', label: abbr };
+  if (progress === 'verifying') return { cls: 'is-verifying', label: `🔍 ${day}` };
+  if (progress === 'generating' || progress === 'checking') return { cls: 'is-busy', label: `⌛ ${day}` };
+  if (progress === 'error') return { cls: 'is-error', label: `❌ ${day}` };
+  if (status?.isValid) return { cls: 'is-valid', label: `✓ ${day}` };
+  if (status) return { cls: 'is-stale', label: `! ${day}` };
+  return { cls: '', label: day };
 }
 
 export default function GenerationControls({
+  names,
   config,
   setSelectedGenerationDay,
   cacheStatus,
@@ -84,6 +84,7 @@ export default function GenerationControls({
   onVerifyDay,
   onVerifyAll
 }: GenerationControlsProps) {
+  const currentName = names[currentCacheDay];
   const cached = cacheStatus[currentCacheDay];
   // Queued + generating days have a live server job; the cache-checking phase
   // is cancellable too — the client aborts the flow before any job is created.
@@ -111,11 +112,11 @@ export default function GenerationControls({
     return `${days}d ago`;
   })() : '';
 
-  const totalCachedCount = DAYS_OF_WEEK.filter(day => cacheStatus[day]?.isValid).length;
+  const totalCachedCount = Object.keys(names).filter(day => cacheStatus[day]?.isValid).length;
 
   const isCurrentDayVerifying = !!verifyingDays[currentCacheDay];
   // Only days that actually have a plan can be verified.
-  const verifiableDays = DAYS_OF_WEEK.filter(day => cacheStatus[day]);
+  const verifiableDays = Object.keys(names).filter(day => cacheStatus[day]);
   const verifiedCount = verifiableDays.filter(day => verifications[day] && !verifyingDays[day]).length;
   const checkedDays = verifiableDays.filter(day => verifications[day]);
   const verificationSummary = checkedDays.length > 0 ? {
@@ -128,9 +129,9 @@ export default function GenerationControls({
     <>
       <div className="generation-panel">
         <div className="generation-panel__head">
-          <label className="form-label" style={{ margin: 0, fontSize: '0.8rem' }}>Target Day</label>
+          <label className="form-label" style={{ margin: 0, fontSize: '0.8rem' }}>Target configuration</label>
           <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-            {totalCachedCount}/7 Days Cached
+            {totalCachedCount}/{Object.keys(names).length} cached
           </span>
         </div>
 
@@ -139,15 +140,13 @@ export default function GenerationControls({
             className="form-input"
             value={config.selectedGenerationDay || 'MONDAY'}
             onChange={e => setSelectedGenerationDay(e.target.value)}
-            aria-label="Target day"
+            aria-label="Target configuration"
           >
-            {DAYS_OF_WEEK.map(day => {
-              const ingredients = config.dailyVariables[day] || [];
-              const variant = getDayVariantName(ingredients, activeMealsForDay(config, day));
+            {Object.keys(names).map(day => {
               const isDayCached = cacheStatus[day]?.isValid;
               return (
                 <option key={day} value={day}>
-                  {isDayCached ? '✅' : '⚪'} {day} ({variant})
+                  {isDayCached ? '✅' : '⚪'} {names[day]}
                 </option>
               );
             })}
@@ -156,11 +155,11 @@ export default function GenerationControls({
 
         {/* Per-day cache status chips */}
         <div className="day-status-grid">
-          {DAYS_OF_WEEK.map(day => {
+          {Object.keys(names).map(day => {
             const status = cacheStatus[day];
             const progress = dayProgress[day];
             const isCurrent = day === config.selectedGenerationDay;
-            const { cls, label } = dayChipState(status, progress, day);
+            const { cls, label } = dayChipState(status, progress, names[day]);
 
             const mark = verifyMark(verifications[day], !!verifyingDays[day]);
 
@@ -171,10 +170,10 @@ export default function GenerationControls({
                 onClick={() => setSelectedGenerationDay(day)}
                 title={
                   progress === 'verifying'
-                    ? `${day}: verifying the generated plan${attemptCounter(dayJobs[day])}…`
+                    ? `${names[day]}: verifying the generated plan${attemptCounter(dayJobs[day])}…`
                     : progress === 'generating' || progress === 'checking'
-                      ? `${day}: generating${attemptCounter(dayJobs[day])}…`
-                      : `${day}: ${status?.isValid ? 'Valid cache' : status ? 'Stale cache' : 'Not cached'}${mark ? ` — ${mark.title}` : ''}`
+                      ? `${names[day]}: generating${attemptCounter(dayJobs[day])}…`
+                      : `${names[day]}: ${status?.isValid ? 'Valid cache' : status ? 'Stale cache' : 'Not cached'}${mark ? ` — ${mark.title}` : ''}`
                 }
               >
                 {label}
@@ -192,7 +191,7 @@ export default function GenerationControls({
               <span style={{ fontSize: '0.9rem' }} aria-hidden="true">{cached.isValid ? '✅' : '⚠️'}</span>
               <div style={{ minWidth: 0 }}>
                 <span className="cache-status-bar__label">
-                  {cached.isValid ? `${currentCacheDay} cached` : `${currentCacheDay} cache stale — config changed`}
+                  {cached.isValid ? `${currentName} cached` : `${currentName} cache stale — config changed`}
                 </span>
                 <span className="cache-status-bar__time">Generated {timeAgo}</span>
               </div>
@@ -200,7 +199,7 @@ export default function GenerationControls({
             <button
               className="cache-action-btn cache-clear-btn"
               onClick={() => onClearCache(currentCacheDay)}
-              title={`Delete ${currentCacheDay} cached response`}
+              title={`Delete ${currentName} cached response`}
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
                 <path d="M3 6h18M8 6V4a1 1 0 011-1h6a1 1 0 011 1v2M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6"/>
@@ -219,18 +218,18 @@ export default function GenerationControls({
             {isAutoVerifying ? (
               <>
                 <div className="spinner spinner--inline"></div>
-                Verifying {config.selectedGenerationDay || 'Day'}{attemptCounter(currentJob)}...
+                Verifying {currentName}{attemptCounter(currentJob)}...
               </>
             ) : isGenerating ? (
               <>
                 <div className="spinner spinner--inline"></div>
                 {currentJob && currentJob.generationAttempt > 1 ? 'Regenerating' : 'Generating'}{' '}
-                {config.selectedGenerationDay || 'Day'}{attemptCounter(currentJob)}...
+                {currentName}{attemptCounter(currentJob)}...
               </>
             ) : isCurrentDayQueued ? (
               <>
                 <span aria-hidden="true">⏳</span>
-                {config.selectedGenerationDay || 'Day'} Queued...
+                {currentName} Queued...
               </>
             ) : isCacheLoading ? (
               <>
@@ -242,7 +241,7 @@ export default function GenerationControls({
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
                   <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
                 </svg>
-                Generate {config.selectedGenerationDay || 'Day'}
+                Generate {currentName}
               </>
             )}
           </button>
@@ -251,7 +250,7 @@ export default function GenerationControls({
             <button
               className="btn-cancel"
               onClick={() => onCancel(currentCacheDay)}
-              title={`Stop generating ${currentCacheDay}`}
+              title={`Stop generating ${currentName}`}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
                 <path d="M18 6L6 18M6 6l12 12"/>
@@ -282,18 +281,18 @@ export default function GenerationControls({
             disabled={!cached || isCurrentDayVerifying || isVerifyingAll}
             onClick={() => onVerifyDay(currentCacheDay)}
             title={cached
-              ? `Re-derive every number in the ${currentCacheDay} plan and compare it to what the plan claims`
-              : `Generate ${currentCacheDay} first — there is no plan to verify`}
+              ? `Re-derive every number in the ${currentName} plan and compare it to what the plan claims`
+              : `Generate ${currentName} first — there is no plan to verify`}
           >
             {isCurrentDayVerifying ? (
               <>
                 <div className="spinner spinner--inline"></div>
-                Verifying {currentCacheDay.substring(0, 3)}...
+                Verifying {currentName}...
               </>
             ) : (
               <>
                 <VerifyIcon size={15} />
-                Verify {currentCacheDay.substring(0, 3)}
+                Verify {currentName}
               </>
             )}
           </button>
@@ -303,7 +302,7 @@ export default function GenerationControls({
             disabled={isVerifyingAll || verifiableDays.length === 0}
             onClick={onVerifyAll}
             title={verifiableDays.length
-              ? `Verify all ${verifiableDays.length} generated day(s)`
+              ? `Verify all ${verifiableDays.length} generated configuration(s)`
               : 'No generated plans to verify yet'}
           >
             {isVerifyingAll ? (
@@ -323,18 +322,18 @@ export default function GenerationControls({
         {retriedAttempts.length > 0 && (
           <div className={`retry-summary ${currentJob?.verificationOk ? 'is-resolved' : 'is-exhausted'}`}>
             {currentJob?.verificationOk
-              ? `🔁 ${currentCacheDay} was regenerated ${retriedAttempts.length}× before it passed verification`
+              ? `🔁 ${currentName} was regenerated ${retriedAttempts.length}× before it passed verification`
               : isCurrentDayCancellable
-                ? `🔁 ${currentCacheDay}: ${retriedAttempts.length} attempt(s) rejected so far — regenerating`
-                : `🔁 ${currentCacheDay} still failed after ${currentAttempts.length} attempt(s) — the last plan was kept`}
+                ? `🔁 ${currentName}: ${retriedAttempts.length} attempt(s) rejected so far — regenerating`
+                : `🔁 ${currentName} still failed after ${currentAttempts.length} attempt(s) — the last plan was kept`}
           </div>
         )}
 
         {verificationSummary && (
           <div className={`verify-summary ${verificationSummary.failing > 0 ? 'has-failures' : 'all-clear'}`}>
             {verificationSummary.failing > 0
-              ? `⚠️ ${verificationSummary.failing} of ${verificationSummary.checked} checked day(s) failed verification`
-              : `✅ ${verificationSummary.checked} day(s) verified clean`}
+              ? `⚠️ ${verificationSummary.failing} of ${verificationSummary.checked} checked configuration(s) failed verification`
+              : `✅ ${verificationSummary.checked} configuration(s) verified clean`}
             {verificationSummary.stale > 0 && ` · ${verificationSummary.stale} stale`}
           </div>
         )}
@@ -354,7 +353,7 @@ export default function GenerationControls({
           <button
             className="btn-secondary btn-batch"
             onClick={onGenerateAllDays}
-            title="Generate all 7 days concurrently in parallel and store each in cache"
+            title="Generate all configurations and store each in cache"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
@@ -362,7 +361,7 @@ export default function GenerationControls({
               <line x1="8" y1="2" x2="8" y2="6"/>
               <line x1="3" y1="10" x2="21" y2="10"/>
             </svg>
-            ⚡ Generate All 7 Days (Parallel)
+            ⚡ Generate All ({Object.keys(names).length})
           </button>
         )}
       </div>

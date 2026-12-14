@@ -1,3 +1,4 @@
+import { isDayKey, dayKeys } from '@/lib/configurations';
 import { NextResponse } from 'next/server';
 import { isAuthenticated } from '@/lib/auth';
 import {
@@ -12,7 +13,7 @@ import { loadIngredientLibrary } from '@/lib/ingredient-store';
 import { runPlanVerification } from '@/lib/verification-runner';
 
 // The arithmetic pass is instant; only the optional AI review is slow, and the
-// dashboard verifies one day per request so "Verify All" stays seven short
+// dashboard verifies one day per request so "Verify All" uses short
 // calls instead of one long one.
 //
 // This route serves the manual "Verify" buttons. The same pipeline also runs
@@ -20,20 +21,11 @@ import { runPlanVerification } from '@/lib/verification-runner';
 // runPlanVerification so a plan is judged identically either way.
 export const maxDuration = 300;
 
-const VALID_DAYS = new Set([
-  'MONDAY',
-  'TUESDAY',
-  'WEDNESDAY',
-  'THURSDAY',
-  'FRIDAY',
-  'SATURDAY',
-  'SUNDAY'
-]);
 
 function normalizeDay(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const day = value.trim().toUpperCase();
-  return VALID_DAYS.has(day) ? day : null;
+  return isDayKey(day) ? day : null;
 }
 
 function serialize(record: IVerificationResult, isStale: boolean) {
@@ -86,14 +78,14 @@ export async function POST(req: Request) {
 
     await dbConnect();
     const config = await Config.findOne();
-    if (!config) {
-      return NextResponse.json({ error: 'No configuration found' }, { status: 404 });
+    if (!config || !dayKeys(config).includes(day)) {
+      return NextResponse.json({ error: 'Configuration not found' }, { status: 404 });
     }
 
     const cached = await CachedResponse.findOne({ day });
     if (!cached || !cached.responseText) {
       return NextResponse.json(
-        { error: `No generated plan cached for ${day}. Generate it first.` },
+        { error: `Generate this configuration before verifying it.` },
         { status: 404 }
       );
     }
@@ -139,7 +131,7 @@ export async function GET(req: Request) {
     await dbConnect();
     const config = await Config.findOne();
     if (!config) {
-      return NextResponse.json({ error: 'No configuration found' }, { status: 404 });
+      return NextResponse.json({ error: 'Configuration not found' }, { status: 404 });
     }
 
     const { searchParams } = new URL(req.url);

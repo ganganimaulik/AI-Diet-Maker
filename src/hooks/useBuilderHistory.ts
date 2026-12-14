@@ -1,5 +1,6 @@
 'use client';
 import { Dispatch, SetStateAction, useEffect, useState, useSyncExternalStore } from 'react';
+import { dayKeys } from '@/lib/configurations';
 import { Config } from '@/lib/types';
 import { BuilderLocation, HistoryStep, NO_HISTORY, createBuilderHistory } from '@/lib/builder-history';
 
@@ -21,14 +22,17 @@ export function useBuilderHistory(
   const [history] = useState(createBuilderHistory);
   const { canUndo, canRedo } = useSyncExternalStore(history.subscribe, history.getStatus, getServerStatus);
 
-  const { global: globalTargets, meals, dailyVariables } = config;
+  const { global: globalTargets, meals, dayNames, dailyVariables } = config;
   useEffect(() => {
-    history.record({ global: globalTargets, meals, dailyVariables });
-  }, [history, globalTargets, meals, dailyVariables]);
+    history.record({ global: globalTargets, meals, dayNames, dailyVariables });
+  }, [history, globalTargets, meals, dayNames, dailyVariables]);
 
   const apply = (step: HistoryStep | null) => {
     if (!step) return;
-    setConfig(prev => ({ ...prev, ...step.snapshot }));
+    setConfig(prev => ({
+      ...prev, ...step.snapshot, dayNames: step.snapshot.dayNames || {},
+      selectedGenerationDay: dayKeys(step.snapshot).includes(prev.selectedGenerationDay) ? prev.selectedGenerationDay : 'MONDAY'
+    }));
     if (step.location) showChange(step.location);
   };
 

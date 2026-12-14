@@ -127,6 +127,7 @@ export interface IConfig {
   };
   meals: IMeal[];
   customSplits: ICustomSplit[];
+  dayNames?: Map<string, string>;
   dailyVariables: {
     [key: string]: IIngredient[];
   };

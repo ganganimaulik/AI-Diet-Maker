@@ -43,7 +43,7 @@ const MealSchema = new Schema({
   prepMethod: { type: String, default: '' },
   cookQuantityMode: { type: String, enum: ['daily', 'per-meal'], default: 'daily' },
   disabled: { type: Boolean, default: false },
-  // Weekdays (upper-case names) this otherwise active meal is switched off
+  // Configuration IDs this otherwise active meal is switched off
   // on. No default on purpose: a meal with no days off stores no field at all,
   // so the builder's saved-vs-edited comparison sees the same shape it sent.
   disabledDays: { type: [String], default: undefined }
@@ -100,6 +100,7 @@ const ConfigSchema = new Schema({
   },
   meals: [MealSchema],
   customSplits: [CustomSplitSchema],
+  dayNames: { type: Map, of: String, default: {} },
   dailyVariables: {
     type: Map,
     of: [IngredientSchema],

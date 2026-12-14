@@ -4,7 +4,7 @@ import { isAuthenticated } from '@/lib/auth';
 import { computeConfigHash } from '@/lib/config-hash';
 import { loadIngredientLibrary } from '@/lib/ingredient-store';
 import { clearPlans, resolveCurrentPlan, resolvePlanStatuses, storeCurrentPlan } from '@/lib/plan-cache';
-import { DAYS_OF_WEEK } from '@/lib/types';
+import { dayKeys } from '@/lib/configurations';
 
 /**
  * GET /api/cache?day=MONDAY  — Returns cached response for a given day (if valid)
@@ -52,12 +52,11 @@ export async function GET(req: Request) {
         configHash: currentHash,
       });
     } else {
-      // Each day is validated against its own hash, so editing one day
-      // leaves the other six cached plans valid.
+      const keys = dayKeys(config);
       const statuses = await resolvePlanStatuses(Object.fromEntries(
-        DAYS_OF_WEEK.map((d) => [d, computeConfigHash(config, d, library)])
+        keys.map((d) => [d, computeConfigHash(config, d, library)])
       ));
-      const entries = DAYS_OF_WEEK.filter((d) => statuses[d]).map((d) => ({
+      const entries = keys.filter((d) => statuses[d]).map((d) => ({
         day: d,
         generatedAt: statuses[d].generatedAt,
         isValid: statuses[d].isValid,

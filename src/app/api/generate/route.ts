@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDayKey, dayKeys } from '@/lib/configurations';
 import { NextResponse } from 'next/server';
 import { isAuthenticated } from '@/lib/auth';
 import {
@@ -20,15 +21,6 @@ import { requeueStaleJobs, requestCancelJob } from '@/lib/generation-runner';
 // runs it (see src/lib/generation-runner.js), so a long plan cannot hit
 // Vercel's per-invocation timeout. This route only enqueues and reports status.
 
-const VALID_DAYS = new Set([
-  'MONDAY',
-  'TUESDAY',
-  'WEDNESDAY',
-  'THURSDAY',
-  'FRIDAY',
-  'SATURDAY',
-  'SUNDAY'
-]);
 const ACTIVE_JOB_STATUSES = ['queued', 'running'] as const;
 
 // Regenerations after the first attempt. The config can lower this, but never
@@ -93,7 +85,7 @@ function stringValue(value: unknown, fallback = ''): string {
 function normalizeDay(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const day = value.trim().toUpperCase();
-  return VALID_DAYS.has(day) ? day : null;
+  return isDayKey(day) ? day : null;
 }
 
 function normalizeMaxTokens(value: unknown): number {
@@ -259,8 +251,8 @@ export async function POST(req: Request) {
 
     await dbConnect();
     const config = await Config.findOne();
-    if (!config) {
-      return NextResponse.json({ error: 'No configuration found' }, { status: 404 });
+    if (!config || !dayKeys(config).includes(day)) {
+      return NextResponse.json({ error: 'Configuration not found' }, { status: 404 });
     }
 
     const library = await loadIngredientLibrary();
@@ -305,12 +297,12 @@ export async function DELETE(req: Request) {
         );
         if (active) {
           return NextResponse.json(
-            { error: `Generation job ${jobId} is no longer active for ${day}; a newer run may have replaced it.` },
+            { error: `Generation job ${jobId} is no longer active for this configuration; a newer run may have replaced it.` },
             { status: 409 }
           );
         }
       }
-      return NextResponse.json({ error: `No active generation job for ${day}.` }, { status: 404 });
+      return NextResponse.json({ error: `No active generation job for this configuration.` }, { status: 404 });
     }
 
     const [config, library] = await Promise.all([Config.findOne(), loadIngredientLibrary()]);
@@ -355,15 +347,16 @@ export async function GET(req: Request) {
         : GenerationJob.find({}).sort({ requestedAt: -1 })
     ]);
 
+    const configured = new Set(dayKeys(config));
     if (day) {
       return NextResponse.json(
-        { job: jobs[0] ? serializeJob(jobs[0], config, library) : null },
+        { job: configured.has(day) && jobs[0] ? serializeJob(jobs[0], config, library) : null },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
     return NextResponse.json(
-      { jobs: jobs.map((job) => serializeJob(job, config, library)) },
+      { jobs: jobs.filter(job => configured.has(job.day)).map((job) => serializeJob(job, config, library)) },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {

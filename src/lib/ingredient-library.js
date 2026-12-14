@@ -373,7 +373,7 @@ function mapGet(mapOrObj, key) {
   return mapOrObj[key];
 }
 
-const DAYS_OF_WEEK = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const { configurationNames, isMealActiveOnDay } = require('./configurations.js');
 
 /**
  * Every ingredient the builder would send to the model, with where it is used.
@@ -393,11 +393,11 @@ function listBuilderIngredients(config) {
       if (!ing.disabled && tidyName(ing.name)) uses.push({ name: ing.name, where: meal.name });
     }
   }
-  for (const day of DAYS_OF_WEEK) {
+  for (const [day, label] of Object.entries(configurationNames(config))) {
     for (const ing of mapGet(config && config.dailyVariables, day) || []) {
       if (ing.disabled || !tidyName(ing.name)) continue;
-      if (!meals.some((meal) => meal.id === (ing.mealId || 'meal-chicken'))) continue;
-      uses.push({ name: ing.name, where: day.charAt(0) + day.slice(1).toLowerCase() });
+      if (!meals.some((meal) => isMealActiveOnDay(meal, day) && meal.id === (ing.mealId || 'meal-chicken'))) continue;
+      uses.push({ name: ing.name, where: label });
     }
   }
   return uses;

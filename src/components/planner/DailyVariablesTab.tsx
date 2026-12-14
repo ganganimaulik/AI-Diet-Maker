@@ -1,11 +1,12 @@
 'use client';
-import { useState } from 'react';
-import { Config, DAYS_OF_WEEK } from '@/lib/types';
-import { activeMealsForDay, getDayVariantName } from '@/lib/compile-prompt';
+import { useRef, useState } from 'react';
+import { Config } from '@/lib/types';
+import { activeMealsForDay, automaticName } from '@/lib/configurations';
 import { ConfigActions } from '@/hooks/useConfigActions';
 import IngredientEditorRow from './IngredientEditorRow';
 
 interface DailyVariablesTabProps {
+  names: Record<string, string>;
   config: Config;
   activeDay: string;
   setActiveDay: (day: string) => void;
@@ -15,9 +16,10 @@ interface DailyVariablesTabProps {
   onAddToLibrary: (name: string) => void;
 }
 
-export default function DailyVariablesTab({ config, activeDay, setActiveDay, actions, libraryLookup, onAddToLibrary }: DailyVariablesTabProps) {
+export default function DailyVariablesTab({ names, config, activeDay, setActiveDay, actions, libraryLookup, onAddToLibrary }: DailyVariablesTabProps) {
   const { addIngredient, updateIngredient, removeIngredient, swapDayVariables, setMealActiveOnDay } = actions;
   // Meals whose master switch is on; each can still be off for this one day.
+  const nameInput = useRef<HTMLInputElement>(null);
   const switchableMeals = config.meals.filter(m => !m.disabled);
   const mealsToday = activeMealsForDay(config, activeDay);
   const [draggedDay, setDraggedDay] = useState<string | null>(null);
@@ -26,13 +28,20 @@ export default function DailyVariablesTab({ config, activeDay, setActiveDay, act
   return (
     <div>
       <label className="form-label" style={{ marginBottom: '0.75rem', display: 'block' }}>
-        Select Day of Week <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'none', marginLeft: '0.5rem' }}>(Drag &amp; Drop to Swap)</span>
+        Meal configurations <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'none', marginLeft: '0.5rem' }}>(Drag &amp; Drop to Swap)</span>
       </label>
 
+      <button type="button" className="btn-add" onClick={() => {
+        setActiveDay(actions.addConfiguration());
+        nameInput.current?.focus();
+      }}>
+        + Add configuration
+      </button>
       <div className="day-selector-grid">
-        {DAYS_OF_WEEK.map(day => (
+        {Object.keys(names).map(day => (
           <button
             key={day}
+            aria-pressed={activeDay === day}
             draggable
             className={`day-btn ${activeDay === day ? 'active' : ''} ${dragOverDay === day ? 'drag-over' : ''}`}
             onClick={() => setActiveDay(day)}
@@ -63,18 +72,31 @@ export default function DailyVariablesTab({ config, activeDay, setActiveDay, act
               setDragOverDay(null);
             }}
           >
-            {day.substring(0, 3)}
+            {names[day]}
           </button>
         ))}
       </div>
 
+      <div className="form-group">
+        <label className="form-label" htmlFor="configuration-name">Configuration name</label>
+        <input
+          ref={nameInput}
+          id="configuration-name"
+          className="form-input"
+          value={config.dayNames?.[activeDay] || ''}
+          placeholder={automaticName(config, activeDay)}
+          onChange={event => actions.renameConfiguration(activeDay, event.target.value)}
+        />
+        <p className="note-text">Leave blank to name this configuration after its ingredients.</p>
+      </div>
+
       <div className="builder-subheading">
         <h4 className="builder-section-title" style={{ marginBottom: 0 }}>
-          Meals on {activeDay}
+          Meals for {names[activeDay]}
         </h4>
       </div>
 
-      <div className="day-toggle-row" role="group" aria-label={`Meals on ${activeDay}`}>
+      <div className="day-toggle-row" role="group" aria-label={`Meals for ${names[activeDay]}`}>
         {switchableMeals.map(meal => (
           <label key={meal.id} className="auto-checkbox-container">
             <input
@@ -89,17 +111,17 @@ export default function DailyVariablesTab({ config, activeDay, setActiveDay, act
       {mealsToday.length === 0 ? (
         <div className="ingredient-warning" style={{ marginBottom: '1.25rem' }}>
           <span aria-hidden="true">⚠️</span>
-          <span>No meal is on for {activeDay}, so there is nothing to plan. Switch at least one on.</span>
+          <span>No meal is on for {names[activeDay]}, so there is nothing to plan. Switch at least one on.</span>
         </div>
       ) : (
         <p className="note-text" style={{ marginBottom: '1.25rem' }}>
-          Untick a meal to leave it out of {activeDay}&apos;s plan only. Inactive meals are not listed.
+          Untick a meal to leave it out of {names[activeDay]}&apos;s plan only. Inactive meals are not listed.
         </p>
       )}
 
       <div className="builder-subheading">
         <h4 className="builder-section-title" style={{ marginBottom: 0 }}>
-          Ingredients for {activeDay} ({getDayVariantName(config.dailyVariables[activeDay] || [], mealsToday)})
+          Ingredients for {names[activeDay]}
         </h4>
       </div>
 
@@ -110,6 +132,7 @@ export default function DailyVariablesTab({ config, activeDay, setActiveDay, act
             ingredient={ing}
             mealOptions={config.meals}
             day={activeDay}
+            configurationName={names[activeDay]}
             hasLibraryEntry={libraryLookup ? !!libraryLookup(ing.name) : undefined}
             onAddToLibrary={() => onAddToLibrary(ing.name)}
             onField={(field, value) => updateIngredient('daily', idx, field, value, activeDay)}
@@ -119,7 +142,7 @@ export default function DailyVariablesTab({ config, activeDay, setActiveDay, act
       </div>
 
       <button className="btn-add" onClick={() => addIngredient('daily', activeDay)}>
-        + Add Ingredient to {activeDay}
+        + Add Ingredient to {names[activeDay]}
       </button>
     </div>
   );

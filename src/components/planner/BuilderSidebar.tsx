@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Meal } from '@/lib/types';
 
 interface BuilderSidebarProps {
+  names: Record<string, string>;
   meals: Meal[];
   activeTab: string;
   setActiveTab: (tab: string) => void;
@@ -12,7 +13,7 @@ interface BuilderSidebarProps {
   missingLibraryCount: number;
 }
 
-export default function BuilderSidebar({ meals, activeTab, setActiveTab, onAddMeal, onReorderMeals, missingLibraryCount }: BuilderSidebarProps) {
+export default function BuilderSidebar({ names, meals, activeTab, setActiveTab, onAddMeal, onReorderMeals, missingLibraryCount }: BuilderSidebarProps) {
   const [draggedMealId, setDraggedMealId] = useState<string | null>(null);
   const [dragOverMealId, setDragOverMealId] = useState<string | null>(null);
 
@@ -75,8 +76,8 @@ export default function BuilderSidebar({ meals, activeTab, setActiveTab, onAddMe
           </span>
           {meal.disabled && <span style={{ fontSize: '0.65rem', opacity: 0.6 }}>(disabled)</span>}
           {!meal.disabled && !!meal.disabledDays?.length && (
-            <span style={{ fontSize: '0.65rem', opacity: 0.6 }} title={`Off on ${meal.disabledDays.join(', ')}`}>
-              ({7 - meal.disabledDays.length}/7 days)
+            <span style={{ fontSize: '0.65rem', opacity: 0.6 }} title={`Off on ${meal.disabledDays.map(key => names[key]).join(', ')}`}>
+              ({Object.keys(names).length - meal.disabledDays.length}/{Object.keys(names).length})
             </span>
           )}
         </button>
@@ -105,7 +106,7 @@ export default function BuilderSidebar({ meals, activeTab, setActiveTab, onAddMe
             <line x1="8" y1="2" x2="8" y2="6"/>
             <line x1="3" y1="10" x2="21" y2="10"/>
           </svg>
-          Daily Variables
+          Configurations
         </span>
       </button>
       <button

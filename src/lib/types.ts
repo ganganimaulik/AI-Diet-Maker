@@ -1,3 +1,5 @@
+import { dayKeys, isDayKey, WEEKDAYS } from './configurations';
+
 // Shared client-side types, defaults and config helpers for the Diet Maker UI.
 
 export interface Ingredient {
@@ -67,7 +69,7 @@ export interface Meal {
   /** Master switch: an inactive meal is left out of every day's plan. */
   disabled?: boolean;
   /**
-   * Weekdays (upper-case, in week order) an active meal is switched off on.
+   * Configuration keys an active meal is switched off on.
    * Absent when it is on every day — never an empty list, so a meal toggled
    * off and back on compares equal to one that was never touched.
    */
@@ -122,6 +124,7 @@ export interface Config {
     chickenPrepMethod: string;
   };
   customSplits?: CustomSplit[];
+  dayNames?: Record<string, string>;
   dailyVariables: {
     [key: string]: Ingredient[];
   };
@@ -161,12 +164,15 @@ export interface ContactEntry {
   isGroup: boolean;
 }
 
-export const DAYS_OF_WEEK = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+
 
 /** A copy of `meal` switched off on exactly `daysOff`, stored the one way `Meal.disabledDays` allows. */
 export const withDisabledDays = (meal: Meal, daysOff: Iterable<unknown>): Meal => {
   const off = new Set(Array.from(daysOff, day => String(day).toUpperCase()));
-  const disabledDays = DAYS_OF_WEEK.filter(day => off.has(day));
+  const disabledDays = [
+    ...WEEKDAYS.filter(day => off.has(day)),
+    ...[...off].filter(day => isDayKey(day) && !WEEKDAYS.includes(day)).sort()
+  ];
   const next: Meal = { ...meal };
   delete next.disabledDays;
   if (disabledDays.length > 0) next.disabledDays = disabledDays;
@@ -526,6 +532,7 @@ export const DEFAULT_CONFIG: Config = {
       prepMethod: 'Blend all ingredients with water'
     }
   ],
+  dayNames: {},
   dailyVariables: {
     MONDAY: [
       { name: 'Rice', weight: '', isAuto: true, mealId: 'meal-chicken', minGrams: '60' },
@@ -750,6 +757,9 @@ export const normalizeConfig = (loaded: any): Config => {
     }
   }
 
+  if (!dayKeys(normalized).includes(normalized.selectedGenerationDay)) {
+    normalized.selectedGenerationDay = 'MONDAY';
+  }
   normalized.customSplits = [];
   normalized.dailySplits = {};
   return normalized;

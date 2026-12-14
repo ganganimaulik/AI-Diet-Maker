@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const qrcode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
+const { configurationNames, labelPlan } = require('./src/lib/configurations.js');
 const { compilePromptText, spaceCookMealBlocks } = require('./src/lib/compile-prompt.js');
 const { computeConfigHash } = require('./src/lib/compute-config-hash.js');
 const { loadIngredientLibrary } = require('./src/lib/ingredient-store.js');
@@ -1007,8 +1008,10 @@ async function executeScheduledSend(client, scheduler, isTest = false, testTarge
     }
     
     // 5. Extract Part 1 (Myself) and Part 2 (Cook instructions)
-    const userMessageToSend = extractMyselfInstructions(generatedText, targetDayName);
-    const cookMessageToSend = extractCookInstructions(generatedText, targetDayName);
+    const planName = configurationNames(configDoc)[targetDayName];
+    generatedText = labelPlan(generatedText, planName);
+    const userMessageToSend = extractMyselfInstructions(generatedText, planName);
+    const cookMessageToSend = extractCookInstructions(generatedText, planName);
 
     // 6. Transmit message
     // Verify window.WWebJS is defined before attempting to send
@@ -1520,7 +1523,7 @@ async function runNextGenerationJob() {
       // The base prompt is never mutated — each retry appends the previous
       // attempt's findings to the pristine original, so feedback cannot pile up.
       const prompt = rejectedIssues
-        ? job.prompt + buildRetryFeedback(job.day, attempt - 1, rejectedIssues, rejectedFeasibility)
+        ? job.prompt + buildRetryFeedback(configurationNames(configDoc)[job.day], attempt - 1, rejectedIssues, rejectedFeasibility)
         : job.prompt;
 
       console.log(

@@ -6,12 +6,11 @@ import ProposalCard, { ProposalHandlers } from './ProposalCard';
 
 /**
  * Human wording for one lookup. The arguments matter as much as the tool name —
- * "Reading the plan" is much less useful than "Reading the plan · MONDAY".
+ * omit internal configuration IDs.
  */
 export function describeStep(step: { name: string; args?: unknown }): string {
   const label = TOOL_LABELS[step.name] || step.name;
   const args = (step.args || {}) as Record<string, unknown>;
-  if (typeof args.day === 'string') return `${label} · ${args.day}`;
   if (typeof args.collection === 'string') return `${label} · ${args.collection}`;
   if (typeof args.title === 'string') return `${label} · ${args.title}`;
   return label;

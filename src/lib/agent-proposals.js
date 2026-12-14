@@ -16,7 +16,7 @@
  */
 
 const { randomUUID } = require('node:crypto');
-const { ACTIONS, DAYS, applyBuilderOperations, formatChange } = require('./builder-ops.js');
+const { ACTIONS, applyBuilderOperations, formatChange } = require('./builder-ops.js');
 
 const PROPOSE_TOOL_NAME = 'propose_builder_change';
 
@@ -39,7 +39,7 @@ const OPERATION_SCHEMA = {
       type: 'string',
       enum: ACTIONS,
       description:
-        'update_targets: the calorie target or Na:K range. update_meal / add_meal / remove_meal: a meal itself, including which weekdays it is on. add_ingredient / update_ingredient / remove_ingredient: an ingredient of a meal, or of one weekday when day is set.'
+        'update_targets: the calorie target or Na:K range. update_meal / add_meal / remove_meal: a meal itself, including which configurations it is on. add_ingredient / update_ingredient / remove_ingredient: an ingredient of a meal, or of one configuration when day is set.'
     },
     meal: {
       type: 'string',
@@ -48,8 +48,7 @@ const OPERATION_SCHEMA = {
     },
     day: {
       type: 'string',
-      enum: DAYS,
-      description: "Ingredient actions only: edit that weekday's daily ingredients (dailyVariables) instead of the meal's own list."
+      description: "Use the configuration ID from get_diet_config. Ingredient actions only: edit that configuration's daily ingredients (dailyVariables) instead of the meal's own list."
     },
     ingredient: {
       type: 'string',
@@ -75,9 +74,9 @@ const OPERATION_SCHEMA = {
     },
     disabledDays: {
       type: 'array',
-      items: { type: 'string', enum: DAYS },
+      items: { type: 'string' },
       description:
-        'Meal: every weekday the meal is switched off on, as one complete list that replaces the current one — it stays in the plans of all other days. [] puts it back on every day. Use this, not disabled, to skip a meal on particular days.'
+        'Meal: every configuration ID the meal is switched off on, as one complete list that replaces the current one — it stays in the plans of all other days. [] puts it back on every day. Use this, not disabled, to skip a meal on particular days.'
     },
     personalOnly: { type: 'boolean', description: "Ingredient: true keeps it out of the cook's instructions." },
     split: {

@@ -42,7 +42,7 @@ export function useConfigActions(
       const remainingMeals = (prev.meals || []).filter(m => m.id !== id);
 
       // Daily variables belonging to this meal go with it. Left behind they
-      // would still show in the Daily Variables tab while the prompt compiler
+      // would still show in the Configurations tab while the prompt compiler
       // silently dropped them (it only keeps ingredients owned by a live meal).
       const dailyVariables: Config['dailyVariables'] = {};
       for (const day in (prev.dailyVariables || {})) {
@@ -66,7 +66,7 @@ export function useConfigActions(
     });
   };
 
-  // Switches a meal on or off for one weekday. Its master Active switch is a
+  // Switches a meal on or off for one configuration. Its master Active switch is a
   // separate setting and still decides whether it appears on any day at all.
   const setMealActiveOnDay = (id: string, day: string, active: boolean) => {
     setConfig(prev => ({
@@ -219,6 +219,24 @@ export function useConfigActions(
     }));
   };
 
+  const addConfiguration = () => {
+    const key = 'CFG_' + crypto.randomUUID().replaceAll('-', '').toUpperCase();
+    setConfig(prev => ({
+      ...prev,
+      dailyVariables: { ...prev.dailyVariables, [key]: [] }
+    }));
+    return key;
+  };
+
+  const renameConfiguration = (key: string, name: string) => {
+    setConfig(prev => {
+      const dayNames = { ...prev.dayNames };
+      if (name) dayNames[key] = name;
+      else delete dayNames[key];
+      return { ...prev, dayNames };
+    });
+  };
+
   const swapDayVariables = (dayA: string, dayB: string) => {
     setConfig(prev => {
       const varsA = prev.dailyVariables[dayA] || [];
@@ -235,6 +253,7 @@ export function useConfigActions(
       return {
         ...prev,
         meals,
+        dayNames: { ...prev.dayNames, [dayA]: prev.dayNames?.[dayB] || '', [dayB]: prev.dayNames?.[dayA] || '' },
         dailyVariables: {
           ...prev.dailyVariables,
           [dayA]: varsB,
@@ -257,6 +276,8 @@ export function useConfigActions(
     addIngredient,
     updateIngredient,
     removeIngredient,
+    addConfiguration,
+    renameConfiguration,
     swapDayVariables
   };
 }

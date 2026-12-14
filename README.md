@@ -21,9 +21,9 @@ An intelligent, full-stack nutrition planning dashboard and automated WhatsApp d
 - **Custom Meals & Ingredients**: Configure multiple meals with drag-and-drop reordering, per-meal/daily cooking quantity modes, and custom prep methods.
 - **Smart Auto-Calculated Ingredients**: Mark ingredients as `[AUTO]` with optional `min` and `max` gram constraints. The AI automatically solves for exact weights to meet your daily caloric and macro targets.
 - **Personal-Only Ingredients**: Flag sensitive or personal items (e.g., supplements, whey protein) to keep them in your full nutritional breakdown (Part 1) while automatically omitting them from the cook's preparation instructions (Part 2).
-- **Daily Variables & Custom Splits**: Customize day-by-day variations (Monday–Sunday) for vegetables, carbs, and custom seasoning/salt splits.
+- **Named configurations** — Open **Diet Builder → Configurations** to add as many plans as you need. Enter a custom name or leave it blank to use the active ingredients. Save with **Save Configuration**. Renaming keeps existing calculations. The original seven slots still control scheduled WhatsApp delivery in Monday–Sunday order. Drag a configuration onto another to swap their names, ingredients and meal switches.
 - **Ingredient Library**: The per-100g raw nutrition every plan is calculated and checked from lives in its own collection and is edited from the builder's **Ingredient Library** tab — add your own brands, give an entry other names, fix a figure. An ingredient with no entry is flagged on its builder row, because the model would otherwise fall back to its own values and that day's sodium and potassium could no longer be checked exactly. Editing an entry marks only the plans that use it as out of date.
-- **Per-Day Meal Switches**: Turn any active meal off for particular weekdays — from the meal's **Active Days** row or from that day's **Meals on …** row in Daily Variables. A meal that is off for a day is left out of that day's prompt, verification and cache hash only, so the other six days keep their cached plans.
+- **Meal switches** — Include or exclude a meal for each configuration. Other configurations keep their cached plans.
 - **Live System Prompt Preview**: Real-time prompt compiler with side-by-side prompt inspection and custom prompt override capabilities.
 
 ### 🧠 Gemini AI Generation & Smart Caching
@@ -35,7 +35,7 @@ An intelligent, full-stack nutrition planning dashboard and automated WhatsApp d
   - **Part 2 (Cook Instructions)**: Clean, cook-friendly preparation instructions, ingredient weights, and seasoning splits in clear language.
 - **Hash-Based MongoDB Caching**: Hashes full configuration state to cache generated plans per day. Unchanged days load instantaneously with zero API latency.
   The plans a day's cached plan replaces are kept too (the last 10 per day, with their verdicts), so switching a setting back to a value you already generated for brings that plan back without a new generation.
-- **Batch 7-Day Generation**: Generate all 7 days of the week in a single batch with live progress tracking.
+- **Batch generation** — Generate all configurations with live progress tracking.
 
 ### ✅ Plan Verification & Automatic Retries
 - **Deterministic Arithmetic Checker**: Every number in a generated plan is re-derived from the same reference nutrition table the model was given — per-row and per-meal calories, macros, sodium/potassium, the Na:K ratio, AUTO weight bounds, and whether the cook's copy matches Part 1. No model is involved, so the checker cannot be talked out of a number.

@@ -1,10 +1,11 @@
 'use client';
-import { DAYS_OF_WEEK, Meal } from '@/lib/types';
+import { Meal } from '@/lib/types';
 import { ConfigActions } from '@/hooks/useConfigActions';
 import IngredientEditorRow from './IngredientEditorRow';
 import NumberInput from '@/components/NumberInput';
 
 interface MealEditorTabProps {
+  names: Record<string, string>;
   meal: Meal;
   canDelete: boolean;
   actions: ConfigActions;
@@ -13,12 +14,11 @@ interface MealEditorTabProps {
   onAddToLibrary: (name: string) => void;
 }
 
-export default function MealEditorTab({ meal: selectedMeal, canDelete, actions, libraryLookup, onAddToLibrary }: MealEditorTabProps) {
+export default function MealEditorTab({ names, meal: selectedMeal, canDelete, actions, libraryLookup, onAddToLibrary }: MealEditorTabProps) {
   const {
     updateMeal, setMealActiveOnDay, deleteMeal, addMealIngredient, updateMealIngredient, removeMealIngredient
   } = actions;
   const daysOff = selectedMeal.disabledDays || [];
-  const shortDay = (day: string) => day.charAt(0) + day.slice(1, 3).toLowerCase();
 
   return (
     <div>
@@ -58,14 +58,14 @@ export default function MealEditorTab({ meal: selectedMeal, canDelete, actions, 
           </div>
         </div>
         <div className="form-group" style={{ margin: 0 }}>
-          <label className="form-label">Active Days</label>
+          <label className="form-label">Active configurations</label>
           <div className="day-toggle-row" role="group" aria-label={`Days ${selectedMeal.name} is on`}>
-            {DAYS_OF_WEEK.map(day => (
+            {Object.keys(names).map(day => (
               <label
                 key={day}
                 className="auto-checkbox-container"
                 style={{ opacity: selectedMeal.disabled ? 0.5 : 1 }}
-                title={day}
+                title={names[day]}
               >
                 <input
                   type="checkbox"
@@ -73,7 +73,7 @@ export default function MealEditorTab({ meal: selectedMeal, canDelete, actions, 
                   checked={!selectedMeal.disabled && !daysOff.includes(day)}
                   onChange={e => setMealActiveOnDay(selectedMeal.id, day, e.target.checked)}
                 />
-                <span>{shortDay(day)}</span>
+                <span>{names[day]}</span>
               </label>
             ))}
           </div>
@@ -81,8 +81,8 @@ export default function MealEditorTab({ meal: selectedMeal, canDelete, actions, 
             {selectedMeal.disabled
               ? 'This meal is inactive, so it is left out of every day.'
               : daysOff.length === 0
-                ? 'Untick a day to leave this meal out of that day\'s plan.'
-                : `Left out of the plan on ${daysOff.map(shortDay).join(', ')}, together with its daily ingredients for ${daysOff.length === 1 ? 'that day' : 'those days'}.`}
+                ? 'Untick a configuration to exclude this meal from its plan.'
+                : `Left out of the plan on ${daysOff.map(day => names[day]).join(', ')}, together with its daily ingredients for ${daysOff.length === 1 ? 'that day' : 'those days'}.`}
           </p>
         </div>
       </div>

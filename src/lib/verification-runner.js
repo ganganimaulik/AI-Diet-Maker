@@ -15,6 +15,7 @@
  * Keep this file as plain JS so it works in both contexts without a build step.
  */
 
+const { configurationNames, labelPlan } = require('./configurations.js');
 const { verifyPlan } = require('./verify-plan.js');
 const { completeOnce } = require('./ai-complete.js');
 const { compilePromptText } = require('./compile-prompt.js');
@@ -70,12 +71,14 @@ function resolveReviewModel(config) {
  * checker cannot make, not a second round of the same sums.
  */
 function buildReviewPrompt(config, day, planText, math, library) {
+  const name = configurationNames(config)[day];
+  planText = labelPlan(planText, name);
   const generationBrief = compilePromptText(config, { mode: 'single', selectedDay: day, library });
   const findings = math.issues.length
     ? math.issues.map((issue) => `- [${issue.severity}/${issue.category}] ${issue.message}`).join('\n')
     : '- (none)';
 
-  return `You are auditing a generated diet plan for ${day}. A deterministic checker has already re-derived every weight, calorie, macro and mineral figure from the reference table, so do NOT redo that arithmetic — trust its findings and look for what it cannot see.
+  return `You are auditing a generated diet plan for ${name}. A deterministic checker has already re-derived every weight, calorie, macro and mineral figure from the reference table, so do NOT redo that arithmetic — trust its findings and look for what it cannot see.
 
 Judge the plan on:
 1. Instructions in the brief that were ignored or half-followed (formatting rules, exclusion rules, per-meal vs daily-total quantity modes, splits printed in the wrong place).

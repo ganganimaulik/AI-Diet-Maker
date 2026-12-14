@@ -8,9 +8,9 @@
  * Keep this file as plain JS so it works in both contexts without a build step
  * for the worker.
  *
- * Section order matters: everything above "DAY DATA" is identical for all seven
+ * Section order matters: everything above "DAY DATA" is identical for all configured
  * days of one config, so a provider's prefix cache covers it and only the tail
- * is billed as fresh input on days 2-7. Keep day-specific text out of the rules.
+ * is billed as fresh input on subsequent runs. Keep day-specific text out of the rules.
  * The one exception is a meal switched off for a day (meal.disabledDays): that
  * day's prompt is compiled as if the meal did not exist, so its prefix differs.
  *
@@ -32,7 +32,7 @@
 
 const { referenceEntriesFor, formatReferenceLine } = require('./ingredient-library.js');
 
-const DEFAULT_DAYS_OF_WEEK = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const { configurationNames, dayKeys, activeMealsForDay, isMealActiveOnDay } = require('./configurations.js');
 
 // Bump this whenever the prompt template changes in a way that affects the
 // generated plan. It is mixed into the config hash so cached responses
@@ -69,25 +69,7 @@ function requireLibrary(library, caller) {
   return library;
 }
 
-/**
- * Whether a meal is part of the given day's plan. A meal is left out when it
- * is inactive altogether (`disabled`) or switched off for that weekday
- * (`disabledDays`, upper-case day names).
- */
-function isMealActiveOnDay(meal, day) {
-  if (!meal || meal.disabled) return false;
-  const dayKey = String(day || '').toUpperCase();
-  return !Array.from(meal.disabledDays || []).some(off => String(off).toUpperCase() === dayKey);
-}
-
-/** The meals a day's plan is built from, in config order. */
-function activeMealsForDay(config, day) {
-  return ((config && config.meals) || []).filter(meal => isMealActiveOnDay(meal, day));
-}
-
-/**
- * Derive a human-readable variant name from a day's ingredient list.
- */
+/** Legacy cook heading used to verify archived plans. */
 function getDayVariantName(ingredients, mealsList) {
   const activeMeals = mealsList || [];
   const nonStapleNames = (ingredients || [])
@@ -193,20 +175,21 @@ function referenceLinesForDay(c, day, library) {
  *
  * @param {object} c        – Config object (plain object or Mongoose doc)
  * @param {object} options
- * @param {'single'|'all'} options.mode          – Generate for one day or all 7.
+ * @param {'single'|'all'} options.mode          – Generate for one day or all configurations.
  * @param {string}         [options.selectedDay] – Required when mode === 'single'.
- * @param {string[]}       [options.daysOfWeek]  – Ordered day names, defaults to MON–SUN.
+ * @param {string[]}       [options.daysOfWeek]  – Ordered day names, defaults to all configurations.
  * @param {import('./ingredient-library.js').LibraryEntry[]} options.library – The ingredient library.
  * @returns {string}
  */
 function compilePromptText(c, options) {
-  const { mode = 'single', selectedDay = 'MONDAY', daysOfWeek = DEFAULT_DAYS_OF_WEEK } = options || {};
+  const { mode = 'single', selectedDay = 'MONDAY', daysOfWeek = dayKeys(c) } = options || {};
   const library = requireLibrary(options && options.library, 'compilePromptText');
   const isSingle = mode === 'single';
   const idealMin = c?.global?.idealSodiumPotassiumRatioMin === undefined ? 0.70 : c.global.idealSodiumPotassiumRatioMin;
   const idealMax = c?.global?.idealSodiumPotassiumRatioMax === undefined ? 0.80 : c.global.idealSodiumPotassiumRatioMax;
   const idealMinStr = idealMin.toFixed(2);
   const idealMaxStr = idealMax.toFixed(2);
+  const names = configurationNames(c);
   const activeDays = isSingle ? [selectedDay] : daysOfWeek;
 
   // One day's prompt drops the meals switched off for that day. A whole-week
@@ -241,9 +224,8 @@ ${String(meal.prepMethod || '').trim() ? `- prep method: ${meal.prepMethod.trim(
       const mealId = ing.mealId || 'meal-chicken';
       return mealsList.some(m => m.id === mealId);
     });
-    const variant = getDayVariantName(ingredients, mealsList);
     const itemsText = ingredients.map(ing => formatIngredientEntry(ing, mealsList)).join(', ');
-    return `- ${day} (${variant}): ${itemsText}`;
+    return `- ${names[day]}: ${itemsText}`;
   }).join('\n');
 
   return `Act as a strict meal prep calculator and format generator. Using the configuration and nutritional reference below:
@@ -316,10 +298,10 @@ R9. Do all math privately in reasoning. Emit zero step-by-step arithmetic or con
 ===================================================================
 
 PART 1: FOR MYSELF (User Breakdown)
-Generate this section first using markdown tables and bullet points.${isSingle ? '' : ' Repeat this whole block once per day, from Monday to Sunday, in order.'}
+Generate this section first using markdown tables and bullet points.${isSingle ? '' : ' Repeat this whole block once per day, in the supplied list, in order.'}
 
 Open with the Daily Totals (Summary) block below, above the sodium summary and every meal table. Every bullet is a top-level "- " bullet: never indent, never nest sub-bullets, never merge meals onto one line, and add no extra bullets or commentary.
-### Daily Totals (Summary) — [DAY NAME]   <- replace [DAY NAME] with the day named in DAY DATA
+### Daily Totals (Summary) — [CONFIGURATION NAME]   <- replace [CONFIGURATION NAME] with the exact configuration name in DAY DATA. Use this same name in all headings
 ${mealsList.map(meal => `- ${meal.name}: **[X] kcal** daily${meal.mealsPerDay > 1 ? ` (**[Y] kcal** per meal × ${meal.mealsPerDay})` : ''}`).join('\n')}
 - **Total Daily Protein**: **[P]g ([P kcal] kcal)**
 - **Total Daily Carbohydrates**: **[C]g ([C kcal] kcal)**
@@ -327,8 +309,8 @@ ${mealsList.map(meal => `- ${meal.name}: **[X] kcal** daily${meal.mealsPerDay > 
 - **Final Aggregated Total Daily Calories**: **[T] kcal** (Target: **${c.global.dailyCalorieTarget} kcal**)
 
 ### Daily Sodium & Potassium Summary
-For ${isSingle ? 'the target day' : 'each day from Monday to Sunday'}:
-- **[Day Name]**: Total Sodium: **[X] mg** | Total Potassium: **[Y] mg** | Na:K Ratio: **[Z]** ([Ideal / Below Ideal / Above Ideal])
+For ${isSingle ? 'the target day' : 'each day in the supplied list'}:
+- **[Configuration Name]**: Total Sodium: **[X] mg** | Total Potassium: **[Y] mg** | Na:K Ratio: **[Z]** ([Ideal / Below Ideal / Above Ideal])
   * (Include a brief breakdown note showing how you calculated this: e.g., "Includes [X_salt]mg sodium from consumed salt and [X_natural]mg natural sodium. Consumed salt sums ALL salt across ALL meals at 100%. Total potassium is from natural ingredients.")
   * **Ratio Adjustment Info**: [If ideal: "Ratio is in the ideal range (${idealMinStr} - ${idealMaxStr})." If below ${idealMinStr}: "Ratio is below ideal. Need an additional [A] mg of Sodium (approx. [B] g of table salt) to reach ${idealMinStr}." If above ${idealMaxStr}: "Ratio is above ideal. Need an additional [C] mg of Potassium to reach ${idealMaxStr} (or [D] mg to reach ${idealMinStr})."]
 
@@ -357,7 +339,7 @@ Example table for a meal eaten 3 times a day — the names below are placeholder
 ---
 
 PART 2: FOR MY COOK (Text Plan)
-Separate Part 2 from Part 1 with a horizontal rule (---), then output ${isSingle ? 'the target day only' : 'every day from Monday to Sunday'} using the template below. Map calculated weights directly. Output only the template's own lines: no conversational text, no reasoning, no tables, no calorie mentions.
+Separate Part 2 from Part 1 with a horizontal rule (---), then output ${isSingle ? 'the target day only' : 'every day in the supplied list'} using the template below. Map calculated weights directly. Output only the template's own lines: no conversational text, no reasoning, no tables, no calorie mentions.
 
 Part 2 Rules:
 - Personal-only ingredients ([PERSONAL ONLY - DO NOT SEND TO COOK]) do not appear at all — not in an ingredient list, not in a split, not in the variant name.
@@ -370,7 +352,7 @@ ${hasPerMealMode ? `  * PER-MEAL MEALS — exactly these and no others: ${perMea
 
 Template for Each Day:
 
-### [DAY]: [Ingredient Variant Name]
+### Plan: [Configuration Name]
 [For each meal in order, print its block: its heading line from the list above, then ingredients in the meal's quantity mode, then any split instructions for that meal, then prep method if configured.]
 
 Example (PER-MEAL mode meal, eaten 3 times a day):
@@ -395,7 +377,7 @@ FINAL SELF-CHECK (silent in reasoning) — check these five points once, then em
 - Part 2 omits personal-only items, opens every meal with its listed heading line, and follows per-meal vs daily-total modes accurately.
 
 ===================================================================
-                 DAY DATA — GENERATE ${isSingle ? selectedDay : 'MONDAY TO SUNDAY'}
+                 DAY DATA — GENERATE ${isSingle ? names[selectedDay] : 'ALL CONFIGURATIONS'}
 ===================================================================
 
 STANDARD RAW NUTRITIONAL REFERENCE DATABASE (PER 100g UNCOOKED/RAW):
@@ -407,7 +389,7 @@ ${referenceLines}
 * These join the meals named in their "(belongs to ...)" suffix, on top of that meal's own ingredients.
 ${dayDataText}
 
-Now produce PART 1 and PART 2 for ${isSingle ? selectedDay : 'MONDAY through SUNDAY'}, and nothing else.
+Now produce PART 1 and PART 2 for ${isSingle ? names[selectedDay] : 'all listed configurations'}, and nothing else.
 `;
 }
 
