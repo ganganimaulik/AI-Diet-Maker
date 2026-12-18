@@ -318,7 +318,7 @@ async function toolGetDietConfig(_args, context = {}) {
     meals: clean.meals || [],
     configurations: configurationNames(clean),
     dailyVariables: clean.dailyVariables || {},
-    selectedGenerationDay: config ? config.selectedGenerationDay || '' : '',
+    selectedGenerationDay: onScreen?.selectedGenerationDay || config?.selectedGenerationDay || '',
     updatedAt: config && config.updatedAt ? new Date(config.updatedAt).toISOString() : null,
     note: notes.join(' ')
   });

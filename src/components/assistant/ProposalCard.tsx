@@ -69,6 +69,7 @@ export default function ProposalCard({ proposal, handlers }: { proposal: Builder
   const [busy, setBusy] = useState<'' | 'apply' | 'reject'>('');
   const [problem, setProblem] = useState('');
   const { status } = proposal;
+  const command = proposal.operations[0]?.action === 'app_action';
 
   const decide = async (choice: 'apply' | 'reject') => {
     setBusy(choice);
@@ -82,30 +83,34 @@ export default function ProposalCard({ proposal, handlers }: { proposal: Builder
     <section className={`proposal-card proposal-card--${status}`} aria-label={`Suggested change: ${proposal.title}`}>
       <div className="proposal-card__header">
         <span className="proposal-card__eyebrow">Suggested change</span>
-        <span className={`proposal-card__status proposal-card__status--${status}`}>{STATUS_LABELS[status]}</span>
+        <span className={`proposal-card__status proposal-card__status--${status}`}>{command && status === 'applied' ? 'Approved' : STATUS_LABELS[status]}</span>
       </div>
       <p className="proposal-card__title">{proposal.title}</p>
       {proposal.reason && <p className="proposal-card__reason">{proposal.reason}</p>}
 
-      <ul className="proposal-card__groups">
-        {groupChanges(proposal.changes).map((group, index) => (
-          <li key={`${group.where}-${index}`}>
-            <span className="proposal-card__where">{group.where}</span>
-            <ul className="proposal-card__changes">
-              {group.changes.map((change, changeIndex) => (
-                <ChangeLine key={changeIndex} change={change} />
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
+      {command ? (
+        <p className="proposal-card__where">{proposal.changes[0]?.after}</p>
+      ) : (
+        <ul className="proposal-card__groups">
+          {groupChanges(proposal.changes).map((group, index) => (
+            <li key={`${group.where}-${index}`}>
+              <span className="proposal-card__where">{group.where}</span>
+              <ul className="proposal-card__changes">
+                {group.changes.map((change, changeIndex) => (
+                  <ChangeLine key={changeIndex} change={change} />
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {problem && <p className="proposal-card__problem" role="alert">{problem}</p>}
 
       {status === 'pending' && (
         <div className="proposal-card__actions">
           <button type="button" className="btn-primary" disabled={!!busy} onClick={() => decide('apply')}>
-            {busy === 'apply' ? 'Applying…' : 'Apply to Diet Builder'}
+            {busy === 'apply' ? 'Applying…' : command ? 'Approve and run' : 'Apply to Diet Builder'}
           </button>
           <button type="button" className="btn-secondary" disabled={!!busy} onClick={() => decide('reject')}>
             {busy === 'reject' ? 'Rejecting…' : 'Reject'}
@@ -113,7 +118,7 @@ export default function ProposalCard({ proposal, handlers }: { proposal: Builder
         </div>
       )}
 
-      {status === 'applied' && (
+      {status === 'applied' && !command && (
         <div className="proposal-card__outcome">
           {handlers.builderHasUnsavedChanges && <span>Not saved yet — Save Configuration in the builder keeps it.</span>}
           <button type="button" className="link-button" onClick={() => handlers.show(proposal)}>

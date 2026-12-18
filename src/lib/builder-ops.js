@@ -28,7 +28,7 @@
  * @typedef {import('./types').BuilderChange} BuilderChange
  */
 
-const { configurationNames, dayKeys } = require('./configurations.js');
+const { configurationNames, dayKeys, isDayKey, newConfigurationId, swappedConfigurations } = require('./configurations.js');
 
 /** Daily ingredients saved before they named their meal belong to this one. */
 const LEGACY_MEAL_ID = 'meal-chicken';
@@ -37,6 +37,10 @@ const INGREDIENT_FIELDS = ['name', 'weight', 'isAuto', 'minGrams', 'maxGrams', '
 
 /** Fields each action takes besides `action`. add_meal's `id` is filled in when drafting. */
 const ACTION_FIELDS = {
+  add_configuration: ['name', 'copyFrom', 'id'],
+  rename_configuration: ['day', 'name'],
+  swap_configurations: ['day', 'otherDay'],
+  move_meal: ['meal', 'position'],
   update_targets: ['dailyCalorieTarget', 'idealSodiumPotassiumRatioMin', 'idealSodiumPotassiumRatioMax'],
   update_meal: ['meal', 'name', 'mealsPerDay', 'disabled', 'disabledDays', 'cookQuantityMode', 'prepMethod'],
   add_meal: ['name', 'mealsPerDay', 'disabled', 'disabledDays', 'cookQuantityMode', 'prepMethod', 'id'],
@@ -567,7 +571,88 @@ function removeIngredient(builder, operation) {
   };
 }
 
+function requiredDay(builder, value) {
+  const day = readDay(builder, value);
+  if (!day) throw new Error('Specify a configuration in day.');
+  return day;
+}
+
+function configurationName(builder, value, except) {
+  const name = (readText(value, 'name', MAX_NAME_CHARS) || '').replace(/\s+/g, ' ');
+  if (name && Object.entries(configurationNames(builder)).some(([key, label]) => key !== except && sameName(name, label))) {
+    throw new Error('That configuration name is taken. Choose another name.');
+  }
+  return name;
+}
+
+function addConfiguration(builder, operation) {
+  const source = readDay(builder, operation.copyFrom);
+  const name = configurationName(builder, operation.name);
+  const id = operation.id ?? newConfigurationId();
+  if (!isDayKey(id) || !id.startsWith('CFG_') || dayKeys(builder).includes(id)) {
+    throw new Error('Invalid or already used configuration ID.');
+  }
+  const rows = source ? structuredClone(builder.dailyVariables[source] || []) : [];
+  builder.dailyVariables[id] = rows;
+  if (name) (builder.dayNames ??= {})[id] = name;
+  const excluded = [];
+  for (const meal of builder.meals) {
+    if (source && meal.disabledDays?.includes(source)) {
+      meal.disabledDays.push(id);
+      excluded.push(meal.name);
+    }
+  }
+  const where = dayLabel(builder, id);
+  const details = source ? 'Copy of ' + dayLabel(builder, source) : 'New configuration with shared meals';
+  const changes = [{ kind: 'add', where, field: 'Configuration', before: '',
+    after: excluded.length ? details + ' · off: ' + excluded.join(', ') : details }];
+  for (const row of rows) {
+    changes.push({ kind: 'add', where, field: 'Ingredient', before: '',
+      after: mealName(builder, ownerOf(row)) + ' · ' + describeIngredient(row) + (row.split ? ' · ' + row.split : '') });
+  }
+  return { operation: compact({ action: operation.action, id, name, copyFrom: source }), changes };
+}
+
+function renameConfiguration(builder, operation) {
+  const day = requiredDay(builder, operation.day);
+  if (!isGiven(operation.name)) throw new Error('Specify name, or "" for automatic naming.');
+  const name = configurationName(builder, operation.name, day);
+  const before = dayLabel(builder, day);
+  if (name) (builder.dayNames ??= {})[day] = name;
+  else if (builder.dayNames) delete builder.dayNames[day];
+  return { operation: { action: operation.action, day, name },
+    changes: [{ kind: 'change', where: before, field: 'Configuration name', before,
+      after: name || dayLabel(builder, day) + ' (automatic)' }] };
+}
+
+function swapConfigurations(builder, operation) {
+  const day = requiredDay(builder, operation.day);
+  const otherDay = requiredDay(builder, operation.otherDay);
+  if (day === otherDay) throw new Error('Choose two different configurations.');
+  const before = dayLabel(builder, day);
+  const after = dayLabel(builder, otherDay);
+  Object.assign(builder, swappedConfigurations(builder, day, otherDay));
+  return { operation: { action: operation.action, day, otherDay },
+    changes: [{ kind: 'change', where: 'Swap names, daily ingredients and meal switches',
+      field: day + ' / ' + otherDay, before: before + ' / ' + after, after: after + ' / ' + before }] };
+}
+
+function moveMeal(builder, operation) {
+  const meal = findMeal(builder, operation.meal);
+  const position = readNumber(operation.position, 'position', { min: 1, max: builder.meals.length, integer: true });
+  if (!position) throw new Error('Specify a position starting at 1.');
+  const index = builder.meals.indexOf(meal);
+  builder.meals.splice(index, 1);
+  builder.meals.splice(position - 1, 0, meal);
+  return { operation: { action: operation.action, meal: meal.id, position },
+    changes: [{ kind: 'change', where: meal.name, field: 'Meal position', before: String(index + 1), after: String(position) }] };
+}
+
 const HANDLERS = {
+  add_configuration: addConfiguration,
+  rename_configuration: renameConfiguration,
+  swap_configurations: swapConfigurations,
+  move_meal: moveMeal,
   update_targets: updateTargets,
   update_meal: updateMeal,
   add_meal: addMeal,
@@ -586,7 +671,7 @@ function applyOperation(builder, operation) {
     throw new Error('Each operation must be an object with an action.');
   }
   const action = typeof operation.action === 'string' ? operation.action.trim() : '';
-  if (!HANDLERS[action]) throw new Error(`Unknown action "${operation.action}". Use one of: ${ACTIONS.join(', ')}.`);
+  if (!Object.hasOwn(HANDLERS, action)) throw new Error(`Unknown action "${operation.action}". Use one of: ${ACTIONS.join(', ')}.`);
 
   // A field the action ignores is almost always a mistake in the draft (a
   // weight on a meal, a day on a target); saying so beats silently dropping it.
@@ -622,12 +707,27 @@ function applyBuilderOperations(builder, operations) {
     dayNames: builder.dayNames,
     dailyVariables: builder.dailyVariables || {}
   }));
+  // References to new days are local to this draft. Persist only resolved IDs.
+  const added = new Map();
+  const resolveDay = value => typeof value === 'string' ? added.get(value.trim().toLowerCase()) ?? value : value;
   const canonical = [];
   const changes = [];
 
   operations.forEach((operation, index) => {
     try {
+      if (added.size && operation && typeof operation === 'object' && !Array.isArray(operation)) {
+        operation = { ...operation };
+        for (const field of ['day', 'otherDay', 'copyFrom']) {
+          if (field in operation) operation[field] = resolveDay(operation[field]);
+        }
+        if (Array.isArray(operation.disabledDays)) operation.disabledDays = operation.disabledDays.map(resolveDay);
+      }
       const result = applyOperation(working, operation);
+      if (result.operation.action === 'add_configuration') {
+        const { name, id } = result.operation;
+        added.set('$new', id);
+        if (name && !isDayKey(name.toUpperCase()) && name !== '$new') added.set(name.toLowerCase(), id);
+      }
       canonical.push(result.operation);
       changes.push(...result.changes);
     } catch (error) {

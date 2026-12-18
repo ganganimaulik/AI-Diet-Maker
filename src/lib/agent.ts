@@ -28,6 +28,7 @@ export interface AgentMessage {
 /** The Diet Builder as it is on the user's screen, sent with each question. */
 export interface OnScreenBuilder {
   snapshot: BuilderSnapshot;
+  selectedGenerationDay?: string;
   hasUnsavedChanges: boolean;
 }
 

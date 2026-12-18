@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { newConfigurationId, swappedConfigurations } from '@/lib/configurations';
 import { Dispatch, SetStateAction } from 'react';
 import { Config, Ingredient, Meal, withDisabledDays } from '@/lib/types';
 
@@ -220,7 +221,7 @@ export function useConfigActions(
   };
 
   const addConfiguration = () => {
-    const key = 'CFG_' + crypto.randomUUID().replaceAll('-', '').toUpperCase();
+    const key = newConfigurationId();
     setConfig(prev => ({
       ...prev,
       dailyVariables: { ...prev.dailyVariables, [key]: [] }
@@ -238,29 +239,7 @@ export function useConfigActions(
   };
 
   const swapDayVariables = (dayA: string, dayB: string) => {
-    setConfig(prev => {
-      const varsA = prev.dailyVariables[dayA] || [];
-      const varsB = prev.dailyVariables[dayB] || [];
-
-      // Which meals are on travels with the day, so a swapped day keeps the
-      // meals its ingredients belong to.
-      const meals = (prev.meals || []).map(m => {
-        const daysOff = m.disabledDays || [];
-        if (daysOff.includes(dayA) === daysOff.includes(dayB)) return m;
-        return withDisabledDays(m, daysOff.map(d => (d === dayA ? dayB : d === dayB ? dayA : d)));
-      });
-
-      return {
-        ...prev,
-        meals,
-        dayNames: { ...prev.dayNames, [dayA]: prev.dayNames?.[dayB] || '', [dayB]: prev.dayNames?.[dayA] || '' },
-        dailyVariables: {
-          ...prev.dailyVariables,
-          [dayA]: varsB,
-          [dayB]: varsA
-        }
-      };
-    });
+    setConfig(prev => ({ ...prev, ...swappedConfigurations(prev, dayA, dayB) }));
   };
 
   return {

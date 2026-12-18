@@ -63,4 +63,23 @@ function labelPlan(text, name) {
     .replace(/^### +(Plan|MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY) *:.*$/gim, () => '### Plan: ' + name);
 }
 
-module.exports = { WEEKDAYS, isDayKey, dayKeys, automaticName, configurationNames, labelPlan, activeMealsForDay, isMealActiveOnDay };
+function newConfigurationId() {
+  return 'CFG_' + crypto.randomUUID().replaceAll('-', '').toUpperCase();
+}
+
+// Calendar slots stay fixed. Move the name, daily ingredients and meal switches together.
+/** @param {Pick<import('./types').Config, 'meals'|'dailyVariables'|'dayNames'>} builder */
+function swappedConfigurations(builder, a, b) {
+  const meals = builder.meals.map(meal => {
+    const off = meal.disabledDays || [];
+    if (off.includes(a) === off.includes(b)) return meal;
+    return { ...meal, disabledDays: off.map(day => day === a ? b : day === b ? a : day) };
+  });
+  return {
+    meals,
+    dayNames: { ...builder.dayNames, [a]: builder.dayNames?.[b] || '', [b]: builder.dayNames?.[a] || '' },
+    dailyVariables: { ...builder.dailyVariables, [a]: builder.dailyVariables[b] || [], [b]: builder.dailyVariables[a] || [] }
+  };
+}
+
+module.exports = { newConfigurationId, swappedConfigurations, WEEKDAYS, isDayKey, dayKeys, automaticName, configurationNames, labelPlan, activeMealsForDay, isMealActiveOnDay };

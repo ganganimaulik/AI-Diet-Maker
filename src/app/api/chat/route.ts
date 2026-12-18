@@ -1,3 +1,4 @@
+import { dayKeys } from '@/lib/configurations';
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { isAuthenticated } from '@/lib/auth';
@@ -32,7 +33,7 @@ const MAX_REPLAYED_CHANGES = 12;
 function replayContent(message: IChatMessage): string {
   const decisions = (message.proposals || []).map((proposal) => {
     const outcome = proposal.status === 'applied'
-      ? 'the user applied it to the Diet Builder'
+      ? (proposal.operations?.[0]?.action === 'app_action' ? 'user approved the command, check its outcome' : 'the user applied it to the Diet Builder')
       : proposal.status === 'rejected'
         ? 'the user rejected it'
         : 'still waiting for the user to apply or reject it';
@@ -47,9 +48,13 @@ function replayContent(message: IChatMessage): string {
 /** The Diet Builder as the browser sent it, or null to fall back to the saved config. */
 function readOnScreenBuilder(value: unknown): OnScreenBuilder | null {
   if (!value || typeof value !== 'object') return null;
-  const { snapshot, hasUnsavedChanges } = value as { snapshot?: unknown; hasUnsavedChanges?: unknown };
+  const { snapshot, hasUnsavedChanges, selectedGenerationDay } = value as { selectedGenerationDay?: unknown; snapshot?: unknown; hasUnsavedChanges?: unknown };
   if (!isBuilderSnapshot(snapshot) || JSON.stringify(snapshot).length > MAX_BUILDER_CHARS) return null;
-  return { snapshot, hasUnsavedChanges: hasUnsavedChanges === true };
+  return {
+    snapshot, hasUnsavedChanges: hasUnsavedChanges === true,
+    selectedGenerationDay: typeof selectedGenerationDay === 'string' && dayKeys(snapshot).includes(selectedGenerationDay)
+      ? selectedGenerationDay : undefined
+  };
 }
 
 /** First line of the opening question, as the thread's name in the sidebar. */

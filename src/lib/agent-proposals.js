@@ -1,22 +1,13 @@
 /**
- * The assistant's one way to change anything: drafting a Diet Builder edit
- * for the user to approve.
- *
- * propose_builder_change writes nothing. It checks the draft against the
- * builder the user is looking at (via builder-ops.js), and records it as a
- * pending proposal that the turn runner stores on the answer. The user sees
- * the proposal as a card with every before → after value, and only their
- * Apply click puts it into the builder — in the browser, through the same
- * builder-ops.js code, as an ordinary unsaved edit.
- *
- * Used by:
- *   - src/lib/chat-turn-runner.js (the worker runs assistant turns)
- *
- * Keep this file as plain JS so it matches the other shared lib modules.
+ * Draft builder edits or individual app commands for approval. The worker
+ * persists cards, while the browser alone executes approved operations.
+ * Shared with the standalone worker, so keep this module in CommonJS.
  */
 
 const { randomUUID } = require('node:crypto');
 const { ACTIONS, applyBuilderOperations, formatChange } = require('./builder-ops.js');
+
+const { COMMANDS, checkAppAction } = require('./assistant-actions');
 
 const PROPOSE_TOOL_NAME = 'propose_builder_change';
 
@@ -37,10 +28,15 @@ const OPERATION_SCHEMA = {
   properties: {
     action: {
       type: 'string',
-      enum: ACTIONS,
+      enum: [...ACTIONS, 'app_action'],
       description:
-        'update_targets: the calorie target or Na:K range. update_meal / add_meal / remove_meal: a meal itself, including which configurations it is on. add_ingredient / update_ingredient / remove_ingredient: an ingredient of a meal, or of one configuration when day is set.'
+        'add_configuration: new day, optionally named or copied. rename_configuration: day and name. swap_configurations: day and otherDay. move_meal: meal and position. app_action: one standalone command. update_targets: the calorie target or Na:K range. update_meal / add_meal / remove_meal: a meal itself, including which configurations it is on. add_ingredient / update_ingredient / remove_ingredient: an ingredient of a meal, or of one configuration when day is set.'
     },
+    command: { type: 'string', enum: Object.keys(COMMANDS), description: 'app_action only. Day commands require day. Use one command per proposal.' },
+    value: { type: 'string', description: 'Custom prompt text for set_prompt. JSON object encoded as a string for edit_settings, edit_schedule or save_ingredient.' },
+    copyFrom: { type: 'string', description: 'Optional source day ID for add_configuration. Copies daily ingredients and meal switches.' },
+    otherDay: { type: 'string', description: 'Second configuration ID for swap_configurations.' },
+    position: { type: 'number', description: 'New meal position starting at 1.' },
     meal: {
       type: 'string',
       description:
@@ -48,7 +44,7 @@ const OPERATION_SCHEMA = {
     },
     day: {
       type: 'string',
-      description: "Use the configuration ID from get_diet_config. Ingredient actions only: edit that configuration's daily ingredients (dailyVariables) instead of the meal's own list."
+      description: "Use the configuration ID from get_diet_config. Use $new for the most recently added day in this draft. For ingredients, edit that configuration's daily ingredients (dailyVariables) instead of the meal's own list."
     },
     ingredient: {
       type: 'string',
@@ -56,7 +52,7 @@ const OPERATION_SCHEMA = {
     },
     name: {
       type: 'string',
-      description: 'add_meal / add_ingredient: its name. update_meal / update_ingredient: a new name, only when renaming.'
+      description: 'Configuration name (empty for automatic), exact library row name, or add_meal / add_ingredient: its name. update_meal / update_ingredient: a new name, only when renaming.'
     },
     weight: {
       type: 'number',
@@ -76,7 +72,7 @@ const OPERATION_SCHEMA = {
       type: 'array',
       items: { type: 'string' },
       description:
-        'Meal: every configuration ID the meal is switched off on, as one complete list that replaces the current one — it stays in the plans of all other days. [] puts it back on every day. Use this, not disabled, to skip a meal on particular days.'
+        'Meal: $new can refer to the most recently added configuration. Include every configuration ID the meal is switched off on, as one complete list that replaces the current one — it stays in the plans of all other days. [] puts it back on every day. Use this, not disabled, to skip a meal on particular days.'
     },
     personalOnly: { type: 'boolean', description: "Ingredient: true keeps it out of the cook's instructions." },
     split: {
@@ -90,9 +86,9 @@ const OPERATION_SCHEMA = {
       description: "Meal: whether the cook's message shows the whole day's quantities or per-meal portions."
     },
     prepMethod: { type: 'string', description: 'Meal: preparation and cooking instructions.' },
-    dailyCalorieTarget: { type: 'number', description: 'update_targets: the daily calorie target in kcal.' },
-    idealSodiumPotassiumRatioMin: { type: 'number', description: 'update_targets: lower end of the ideal sodium:potassium ratio, e.g. 0.7.' },
-    idealSodiumPotassiumRatioMax: { type: 'number', description: 'update_targets: upper end of the ideal sodium:potassium ratio, e.g. 0.8.' }
+    dailyCalorieTarget: { type: 'number', description: 'add_configuration: new day, optionally named or copied. rename_configuration: day and name. swap_configurations: day and otherDay. move_meal: meal and position. app_action: one standalone command. update_targets: the daily calorie target in kcal.' },
+    idealSodiumPotassiumRatioMin: { type: 'number', description: 'add_configuration: new day, optionally named or copied. rename_configuration: day and name. swap_configurations: day and otherDay. move_meal: meal and position. app_action: one standalone command. update_targets: lower end of the ideal sodium:potassium ratio, e.g. 0.7.' },
+    idealSodiumPotassiumRatioMax: { type: 'number', description: 'add_configuration: new day, optionally named or copied. rename_configuration: day and name. swap_configurations: day and otherDay. move_meal: meal and position. app_action: one standalone command. update_targets: upper end of the ideal sodium:potassium ratio, e.g. 0.8.' }
   },
   required: ['action']
 };
@@ -101,7 +97,7 @@ const PROPOSAL_TOOL_SCHEMAS = [
   {
     name: PROPOSE_TOOL_NAME,
     description:
-      'Draft a change to the Diet Builder for the user to approve. Calling this changes nothing: the user gets a card listing every before → after value and decides whether to apply it. Make one call per independent change so each can be accepted on its own, and combine operations only when they belong together (e.g. replacing one ingredient with another). Operations run in order, all or nothing. Read get_diet_config first so meal ids and ingredient names match.',
+      'Draft a Diet Builder change or standalone app_action for the user to approve. Calling this changes nothing: the user gets a card listing every before → after value and decides whether to apply it. Make one call per independent change so each can be accepted on its own, and combine operations only when they belong together (e.g. replacing one ingredient with another). Operations run in order, all or nothing. Read get_diet_config first so meal ids and ingredient names match.',
     parameters: {
       type: 'object',
       properties: {
@@ -157,7 +153,11 @@ function createProposalDrafts(builder, { onDraft } = {}) {
       }
       const title = readCardText(args.title, 'title', MAX_TITLE_CHARS, true);
       const reason = readCardText(args.reason, 'reason', MAX_REASON_CHARS, false);
-      const { operations, changes } = applyBuilderOperations(builder, args.operations);
+      if (Array.isArray(args.operations) && args.operations.some(op => op?.id != null)) {
+        throw new Error('IDs for new meals and configurations are assigned automatically. Omit id.');
+      }
+      const check = args.operations?.[0]?.action === 'app_action' ? checkAppAction : applyBuilderOperations;
+      const { operations, changes } = check(builder, args.operations);
 
       const proposal = { id: randomUUID(), title, reason, operations, changes, status: 'pending', decidedAt: null };
       if (onDraft) {

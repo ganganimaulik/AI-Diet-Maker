@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  stableStringify,
   BuilderOperation,
   BuilderProposal,
   ChatMessage,
@@ -10,6 +11,7 @@ import {
   ChatTurnStatus
 } from '@/lib/types';
 import { BuilderLocation, BuilderSnapshot } from '@/lib/builder-history';
+import { checkAppAction } from '@/lib/assistant-actions';
 import { applyBuilderOperations } from '@/lib/builder-ops';
 
 /** A tool call that has started but not yet returned. */
@@ -23,6 +25,8 @@ export interface PendingToolCall {
 export interface AssistantBuilder {
   /** The builder as it is on screen, sent with each question so answers and drafts match it. */
   snapshot: BuilderSnapshot;
+  selectedGenerationDay: string;
+  runCommand: (operation: BuilderOperation) => Promise<void>;
   /** Whether the builder differs from the saved config. */
   hasUnsavedChanges: boolean;
   /** Puts an approved change into the builder as one undoable, unsaved edit. */
@@ -41,6 +45,8 @@ const sleep = (ms: number) => new Promise(resolve => window.setTimeout(resolve, 
 
 /** The builder tab that shows a proposal's first edit. */
 function locateProposal(proposal: BuilderProposal): BuilderLocation {
+  const created = proposal.operations.find(op => op.action === 'add_configuration');
+  if (typeof created?.id === 'string') return { tab: 'daily', day: created.id };
   const first = proposal.operations[0];
   if (!first || first.action === 'update_targets' || first.action === 'remove_meal') return { tab: 'global' };
   if (typeof first.day === 'string') return { tab: 'daily', day: first.day };
@@ -308,14 +314,14 @@ export function useAssistant(isAuthenticated: boolean | null, builder: Assistant
     ]);
 
     try {
-      const { snapshot, hasUnsavedChanges } = builderRef.current;
+      const { snapshot, hasUnsavedChanges, selectedGenerationDay } = builderRef.current;
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           threadId: threadId || undefined,
           message: question,
-          builder: { snapshot, hasUnsavedChanges }
+          builder: { snapshot, hasUnsavedChanges, selectedGenerationDay }
         })
       });
       const data = await res.json().catch(() => null);
@@ -380,14 +386,26 @@ export function useAssistant(isAuthenticated: boolean | null, builder: Assistant
    * applied halfway. Resolves '' on success, else the reason.
    */
   const applyProposal = useCallback(async (proposal: BuilderProposal): Promise<string> => {
+    let approved: BuilderOperation[];
+    const command = proposal.operations[0]?.action === 'app_action';
     try {
-      applyBuilderOperations(builderRef.current.snapshot, proposal.operations);
+      const check = command ? checkAppAction : applyBuilderOperations;
+      const result = check(builderRef.current.snapshot, proposal.operations);
+      approved = result.operations;
+      if (stableStringify(result.changes) !== stableStringify(proposal.changes)) {
+        return 'The details have changed since this was drafted. Ask for a fresh proposal.';
+      }
     } catch (e) {
       return `Can't apply this to the Diet Builder as it is now. ${e instanceof Error ? e.message : ''}`.trim();
     }
     const problem = await recordDecision(proposal, 'applied');
     if (problem) return problem;
-    builderRef.current.apply(proposal.operations);
+    try {
+      if (command) await builderRef.current.runCommand(approved[0]);
+      else builderRef.current.apply(approved);
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Could not run the approved action.';
+    }
     return '';
   }, [recordDecision]);
 

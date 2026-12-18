@@ -10,6 +10,7 @@ const SLOW_PICKUP_MS = 20_000;
 
 /** Openers for an empty thread, each answerable straight from the database. */
 const SUGGESTIONS = [
+  "Create a new configuration called Training Day based on today's meals",
   "What's in today's plan?",
   'Which days failed verification, and why?',
   'How close is my sodium:potassium ratio to target?',
@@ -166,7 +167,7 @@ export default function AssistantView({ assistant }: AssistantViewProps) {
 
           <span
             className="assistant-chat__badge"
-            title="The assistant reads your data and can draft Diet Builder changes, but nothing changes until you apply one"
+            title="Review and approve changes and app actions before they run"
           >
             asks first
           </span>
@@ -178,9 +179,8 @@ export default function AssistantView({ assistant }: AssistantViewProps) {
           {isEmpty && !isLoadingThread && (
             <div className="assistant-empty">
               <p className="assistant-empty__lead">
-                Ask about your meals, your targets, or any day&apos;s generated plan. I read your
-                configuration and plans straight from the database, and I can draft changes to your
-                Diet Builder — nothing changes until you apply them.
+                Ask about a plan, create a new day, or change your meals. You can also ask me to
+                generate or verify plans. You review each change or action before it runs.
               </p>
               <div className="assistant-empty__suggestions">
                 {SUGGESTIONS.map(suggestion => (

@@ -338,31 +338,6 @@ export default function Home() {
 
   const actions = useConfigActions(setConfig, setActiveTab);
 
-  // The assistant sees the builder as it is on screen, and a change it drafted
-  // reaches the builder only once the user presses Apply on its card. It then
-  // lands like any other edit: one undo step, unsaved until Save Configuration.
-  const builderSnapshot = toBuilderSnapshot(config);
-  const assistant = useAssistant(isAuthenticatedState, {
-    snapshot: builderSnapshot,
-    hasUnsavedChanges: !!savedConfig
-      && stableStringify(builderSnapshot) !== stableStringify(toBuilderSnapshot(savedConfig)),
-    apply: (operations) => setConfig(prev => {
-      try {
-        return { ...prev, ...applyBuilderOperations(toBuilderSnapshot(prev), operations).builder };
-      } catch {
-        // Checked against the builder just before the go-ahead was recorded,
-        // so only an edit landing in that same moment gets here.
-        return prev;
-      }
-    }),
-    show: ({ tab, day }) => {
-      setCurrentView('planner');
-      setLayoutMode('builder');
-      setActiveTab(tab === 'global' || tab === 'daily' || config.meals.some(meal => meal.id === tab) ? tab : 'global');
-      if (day) selectConfiguration(day);
-    }
-  });
-
   // Load config from the database into local state (shared by initial load & login)
   const loadConfig = async () => {
     const [configRes] = await Promise.all([fetch('/api/config'), ingredientLibrary.load()]);
@@ -1281,6 +1256,132 @@ export default function Home() {
     setIsBatchGenerating(false);
     await fetchCacheStatus();
   };
+
+  // The assistant sees the builder as it is on screen, and a change it drafted
+  // reaches the builder only once the user presses Apply on its card. It then
+  // lands like any other edit: one undo step, unsaved until Save Configuration.
+  const builderSnapshot = toBuilderSnapshot(config);
+  const assistant = useAssistant(isAuthenticatedState, {
+    selectedGenerationDay: currentDay,
+    runCommand: async ({ command, day, name, value }) => {
+      const target = typeof day === 'string' ? day : undefined;
+      const input = typeof value === 'string' ? value : '';
+      // The worker never calls these handlers. Approval dispatches the same
+      // controls (including save prompts and status displays) as a manual click.
+      switch (command) {
+        case 'save_config': return saveConfig();
+        case 'save_ingredient':
+        case 'delete_ingredient': {
+          if (!libraryEntries) throw new Error(LIBRARY_NOT_LOADED_MSG);
+          const row = libraryEntries.find(entry => entry.name === name);
+          if (command === 'delete_ingredient' && !row?.id) throw new Error('Library row no longer exists.');
+          const result = command === 'delete_ingredient' && row?.id
+            ? await ingredientLibrary.remove(row.id)
+            : await ingredientLibrary.save(JSON.parse(input), row?.id);
+          if (!result.ok) throw new Error(result.error);
+          openBuilderTab('library');
+          setCurrentView('planner');
+          setLayoutMode('builder');
+          return;
+        }
+        case 'edit_settings':
+          setConfig(prev => ({ ...prev, ...JSON.parse(input) }));
+          setCurrentView('connections');
+          return;
+        case 'edit_schedule': {
+          const patch = JSON.parse(input);
+          if ('recipientName' in patch || 'userRecipientName' in patch) {
+            const contacts = await whatsapp.fetchContacts();
+            if (!contacts) throw new Error('Could not load WhatsApp contacts.');
+            for (const prefix of ['recipient', 'userRecipient']) {
+              const recipient = patch[prefix + 'Name'];
+              if (recipient === undefined) continue;
+              const matches = contacts.filter(contact => contact.name === recipient);
+              if (recipient && matches.length !== 1) throw new Error('Choose a unique contact in Settings.');
+              const contact = recipient ? matches[0] : undefined;
+              patch[prefix + 'Id'] = contact?.id || '';
+              patch[prefix + 'Type'] = contact?.isGroup ? 'group' : 'contact';
+            }
+          }
+          whatsapp.setIsSchedulerDirty(true);
+          whatsapp.setSchedulerState(prev => ({ ...prev, ...patch }));
+          setCurrentView('connections');
+          return;
+        }
+        case 'open_settings':
+        case 'save_schedule':
+        case 'reset_whatsapp':
+        case 'test_cook':
+        case 'test_myself': {
+          setCurrentView('connections');
+          if (command === 'save_schedule') return whatsapp.saveSchedulerSettings();
+          if (command === 'reset_whatsapp') return whatsapp.handleResetWhatsapp();
+          if (command === 'open_settings') return;
+          const cook = command === 'test_cook';
+          const scheduler = whatsapp.schedulerState;
+          const recipient = cook ? scheduler.recipientName : scheduler.userRecipientName;
+          if (!recipient) return window.alert('Select a recipient in Settings first.');
+          if (window.confirm('Send a WhatsApp test to ' + recipient + '?')) {
+            return whatsapp.handleSendTestMessage(cook ? 'cook' : 'myself');
+          }
+          return;
+        }
+      }
+      setCurrentView('planner');
+      if (target) selectConfiguration(target);
+      setLayoutMode('builder');
+      switch (command) {
+        case 'undo': return builderHistory.undo();
+        case 'redo': return builderHistory.redo();
+        case 'select_day': return openBuilderTab('daily');
+        case 'open_library': return openBuilderTab('library');
+        case 'open_prompt':
+        case 'reset_prompt':
+        case 'set_prompt':
+          if (command !== 'open_prompt') {
+            setCustomPrompt(input);
+            setIsCustomMode(command === 'set_prompt');
+          }
+          return openBuilderTab('prompt');
+      }
+      setLayoutMode('results');
+      switch (command) {
+        case 'view_plan': return;
+        case 'generate_day':
+        case 'regenerate_day':
+          if (target) return handleGenerate(command === 'regenerate_day', target, { ...config, selectedGenerationDay: target });
+          return;
+        case 'generate_all': return handleGenerateAllDays();
+        case 'verify_day': return target ? handleVerifyDay(target) : undefined;
+        case 'verify_all': return handleVerifyAllDays();
+        case 'cancel_day': return target ? handleCancelGeneration(target) : undefined;
+        case 'cancel_all': return handleCancelAllGenerations();
+        case 'clear_day': return target ? handleClearCache(target) : undefined;
+        case 'clear_all': return handleClearCache();
+      }
+    },
+    snapshot: builderSnapshot,
+    hasUnsavedChanges: !!savedConfig
+      && stableStringify(builderSnapshot) !== stableStringify(toBuilderSnapshot(savedConfig)),
+    apply: (operations) => setConfig(prev => {
+      try {
+        const { builder } = applyBuilderOperations(toBuilderSnapshot(prev), operations);
+        const created = operations.find(op => op.action === 'add_configuration');
+        return { ...prev, ...builder, selectedGenerationDay: typeof created?.id === 'string' ? created.id : prev.selectedGenerationDay };
+      } catch {
+        // Checked against the builder just before the go-ahead was recorded,
+        // so only an edit landing in that same moment gets here.
+        return prev;
+      }
+    }),
+    show: ({ tab, day }) => {
+      setCurrentView('planner');
+      setLayoutMode('builder');
+      setActiveTab(tab === 'global' || tab === 'daily' || config.meals.some(meal => meal.id === tab) ? tab : 'global');
+      // The user may have undone or discarded a previously approved day.
+      if (day && Object.hasOwn(names, day)) selectConfiguration(day);
+    }
+  });
 
   if (isAuthenticatedState === null || !isMounted) {
     return (

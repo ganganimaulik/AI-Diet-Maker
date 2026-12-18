@@ -87,7 +87,10 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
       const res = await fetch('/api/whatsapp/contacts');
       if (res.ok) {
         const data = await res.json();
-        if (data.contacts) setContacts(data.contacts);
+        if (Array.isArray(data.contacts)) {
+          setContacts(data.contacts);
+          return data.contacts as ContactEntry[];
+        }
       }
     } catch (e) {
       console.error('Error fetching contacts:', e);
