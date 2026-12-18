@@ -21,7 +21,7 @@
  */
 
 const { normalizeThinkingLevel } = require('./gemini.js');
-const { FIREWORKS_API_URL, parseFireworksErrorText } = require('./fireworks.js');
+const { FIREWORKS_API_URL, parseFireworksErrorText, resolveFireworksModel } = require('./fireworks.js');
 const { parseGeminiErrorText } = require('./gemini.js');
 
 /**
@@ -122,7 +122,7 @@ async function streamFireworksStep({ model, messages, tools, credentials, reason
   if (!key) throw new Error('Fireworks API Key is missing.');
 
   const payload = {
-    model,
+    model: resolveFireworksModel(model),
     messages: toOpenAiMessages(messages),
     temperature: 0.3,
     max_tokens: Number(maxTokens) > 0 ? Number(maxTokens) : DEFAULT_MAX_TOKENS,

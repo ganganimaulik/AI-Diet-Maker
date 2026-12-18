@@ -32,6 +32,9 @@ export interface FireworksPayload {
 }
 
 export const FIREWORKS_API_URL: string = fireworks.FIREWORKS_API_URL;
+export const DEEPSEEK_ULTRAFAST_MODEL: string = fireworks.DEEPSEEK_ULTRAFAST_MODEL;
+export const KIMI_ULTRAFAST_MODEL: string = fireworks.KIMI_ULTRAFAST_MODEL;
+export const resolveFireworksModel: (model: string) => string = fireworks.resolveFireworksModel;
 export const DEFAULT_MAX_TOKENS: number = fireworks.DEFAULT_MAX_TOKENS;
 export const REASONING_EFFORTS: string[] = fireworks.REASONING_EFFORTS;
 export const getReasoningEffortsForModel: (model?: string) => string[] = fireworks.getReasoningEffortsForModel;

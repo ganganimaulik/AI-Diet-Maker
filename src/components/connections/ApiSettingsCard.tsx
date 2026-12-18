@@ -2,7 +2,7 @@
 import { Dispatch, SetStateAction, useEffect, useState } from 'react';
 import { dayKeys } from '@/lib/configurations';
 import { Config } from '@/lib/types';
-import { getReasoningEffortsForModel } from '@/lib/fireworks-helpers';
+import { DEEPSEEK_ULTRAFAST_MODEL, getReasoningEffortsForModel } from '@/lib/fireworks-helpers';
 import { modelsForProvider, PROVIDER_LABELS } from '@/lib/model-options';
 
 const REASONING_EFFORT_LABELS: Record<string, string> = {
@@ -143,10 +143,10 @@ export default function ApiSettingsCard({ config, setConfig, isSavingConfig, onS
               if (nextProvider === 'fireworks') {
                 // Rewrite customModel too, or `model: 'custom'` carries a Gemini id to Fireworks.
                 if (!prevModel || prevModel.startsWith('gemini')) {
-                  updatedModel = 'accounts/fireworks/models/deepseek-v4-pro';
+                  updatedModel = DEEPSEEK_ULTRAFAST_MODEL;
                 }
                 if (!prevCustomModel || prevCustomModel.startsWith('gemini')) {
-                  updatedCustomModel = 'accounts/fireworks/models/deepseek-v4-pro';
+                  updatedCustomModel = DEEPSEEK_ULTRAFAST_MODEL;
                 }
               } else {
                 if (prevModel.includes('fireworks')) {

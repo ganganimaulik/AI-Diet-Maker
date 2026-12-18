@@ -1,5 +1,5 @@
 /**
- * Live prompt comparison runner for Kimi K3.
+ * Live prompt comparison runner for Kimi K3.1 Pro Ultrafast.
  * Compares git HEAD (previous) vs working tree (uncommitted) prompts.
  */
 
@@ -27,12 +27,15 @@ const { verifyPlan } = require('../src/lib/verify-plan.js');
 const { DEFAULT_INGREDIENT_LIBRARY } = require('../src/lib/ingredient-library.js');
 const {
   FIREWORKS_API_URL,
+  KIMI_ULTRAFAST_MODEL,
+  resolveFireworksModel,
   buildFireworksPayload,
   createFireworksStreamExtractor,
   parseFireworksErrorText
 } = require('../src/lib/fireworks.js');
 
 const targetDay = (process.argv[2] || 'MONDAY').toUpperCase();
+const modelId = resolveFireworksModel(process.env.MODEL_ID || KIMI_ULTRAFAST_MODEL);
 
 // Load config
 const backupConfigPath = path.resolve(__dirname, '../backups/2026-09-01/configs.json');
@@ -83,7 +86,6 @@ async function* parseSSEResponse(response, customExtractor) {
 }
 
 async function runModelStream(label, prompt) {
-  const modelId = process.env.MODEL_ID || 'accounts/fireworks/routers/kimi-k3-fast';
   const payload = buildFireworksPayload(modelId, prompt, {
     temperature: 0.1,
     stream: true,
@@ -180,14 +182,14 @@ async function main() {
   const prevResult = await runModelStream('PREVIOUS PROMPT (HEAD)', prevPrompt);
   fs.writeFileSync(
     path.join(outDir, `kimi-k3-prev-${targetDay.toLowerCase()}.md`),
-    `# Kimi K3 Fast - Previous Prompt (HEAD)\nDuration: ${prevResult.durationSec}s | TTFT: ${prevResult.ttft}s | Errors: ${prevResult.verification.errorCount} | Warnings: ${prevResult.verification.warningCount} | Finish: ${prevResult.finishReason}\n\n## Thinking\n${prevResult.thought}\n\n## Output\n${prevResult.text}`
+    `# ${modelId} - Previous Prompt (HEAD)\nDuration: ${prevResult.durationSec}s | TTFT: ${prevResult.ttft}s | Errors: ${prevResult.verification.errorCount} | Warnings: ${prevResult.verification.warningCount} | Finish: ${prevResult.finishReason}\n\n## Thinking\n${prevResult.thought}\n\n## Output\n${prevResult.text}`
   );
 
   // 2. Run New Prompt
   const newResult = await runModelStream('NEW PROMPT (UNCOMMITTED)', currPrompt);
   fs.writeFileSync(
     path.join(outDir, `kimi-k3-new-${targetDay.toLowerCase()}.md`),
-    `# Kimi K3 Fast - New Prompt (Uncommitted)\nDuration: ${newResult.durationSec}s | TTFT: ${newResult.ttft}s | Errors: ${newResult.verification.errorCount} | Warnings: ${newResult.verification.warningCount} | Finish: ${newResult.finishReason}\n\n## Thinking\n${newResult.thought}\n\n## Output\n${newResult.text}`
+    `# ${modelId} - New Prompt (Uncommitted)\nDuration: ${newResult.durationSec}s | TTFT: ${newResult.ttft}s | Errors: ${newResult.verification.errorCount} | Warnings: ${newResult.verification.warningCount} | Finish: ${newResult.finishReason}\n\n## Thinking\n${newResult.thought}\n\n## Output\n${newResult.text}`
   );
 
   // Clean up tmp compiler
@@ -196,6 +198,7 @@ async function main() {
   // Save JSON summary
   const summary = {
     targetDay,
+    modelId,
     timestamp: new Date().toISOString(),
     comparison: [
       {

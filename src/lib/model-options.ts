@@ -3,16 +3,17 @@
  * lists cannot drift apart when a new model is added.
  */
 
+import { DEEPSEEK_ULTRAFAST_MODEL, KIMI_ULTRAFAST_MODEL } from './fireworks-helpers';
+
 export interface ModelOption {
   value: string;
   label: string;
 }
 
 export const FIREWORKS_MODELS: ModelOption[] = [
-  { value: 'accounts/fireworks/models/deepseek-v4-pro', label: 'DeepSeek V4 Pro (Reasoning)' },
-  { value: 'accounts/fireworks/models/deepseek-v4p1-flash-1017', label: 'DeepSeek V4.1 Flash' },
+  { value: DEEPSEEK_ULTRAFAST_MODEL, label: 'DeepSeek V4.1 Flash Ultrafast' },
   { value: 'accounts/fireworks/models/llama4-maverick-instruct-basic', label: 'Llama 4 Maverick Instruct (401B)' },
-  { value: 'accounts/fireworks/models/kimi-k3p1-pro', label: 'Kimi K3.1 Pro (Reasoning)' },
+  { value: KIMI_ULTRAFAST_MODEL, label: 'Kimi K3.1 Pro Ultrafast' },
   { value: 'accounts/fireworks/models/glm-5p3', label: 'GLM 5.3 (Reasoning)' },
   { value: 'accounts/fireworks/models/glm-5p3-flash', label: 'GLM 5.3 Flash' },
   { value: 'accounts/fireworks/models/qwen3p8-max', label: 'Qwen 3.8 Max' },

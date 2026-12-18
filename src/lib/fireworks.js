@@ -9,6 +9,22 @@
  */
 
 const FIREWORKS_API_URL = 'https://api.fireworks.ai/inference/v1/chat/completions';
+const DEEPSEEK_ULTRAFAST_MODEL = 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast';
+const KIMI_ULTRAFAST_MODEL = 'accounts/fireworks/routers/kimi-k3p1-pro-ultrafast';
+
+const RETIRED_FIREWORKS_MODELS = new Map([
+  ['accounts/fireworks/models/deepseek-v4-pro', DEEPSEEK_ULTRAFAST_MODEL],
+  ['accounts/fireworks/models/deepseek-v4-flash-0731', DEEPSEEK_ULTRAFAST_MODEL],
+  ['accounts/fireworks/models/deepseek-v4p1-flash', DEEPSEEK_ULTRAFAST_MODEL],
+  ['accounts/fireworks/models/deepseek-v4p1-flash-1017', DEEPSEEK_ULTRAFAST_MODEL],
+  ['accounts/fireworks/models/kimi-k3', KIMI_ULTRAFAST_MODEL],
+  ['accounts/fireworks/routers/kimi-k3-fast', KIMI_ULTRAFAST_MODEL],
+  ['accounts/fireworks/models/kimi-k3p1-pro', KIMI_ULTRAFAST_MODEL]
+]);
+
+function resolveFireworksModel(model) {
+  return RETIRED_FIREWORKS_MODELS.get(model) ?? model;
+}
 
 // Fireworks defaults max_tokens to 2000, which truncates a full day plan long
 // before it is finished (reasoning tokens draw on the same budget). Always send
@@ -80,7 +96,7 @@ const THINK_CLOSE = '</think>';
 function buildFireworksPayload(model, prompt, { temperature = 0.1, stream = false, maxTokens = 0, reasoningEffort = '' } = {}) {
   const requestedMaxTokens = Number(maxTokens);
   const payload = {
-    model: model,
+    model: resolveFireworksModel(model),
     messages: [
       {
         role: 'user',
@@ -259,6 +275,9 @@ function parseFireworksErrorText(errorText, fallbackMessage) {
 
 module.exports = {
   FIREWORKS_API_URL,
+  DEEPSEEK_ULTRAFAST_MODEL,
+  KIMI_ULTRAFAST_MODEL,
+  resolveFireworksModel,
   DEFAULT_MAX_TOKENS,
   REASONING_EFFORTS,
   getReasoningEffortsForModel,

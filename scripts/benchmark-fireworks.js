@@ -18,6 +18,8 @@ const { verifyPlan } = require('../src/lib/verify-plan.js');
 const { DEFAULT_INGREDIENT_LIBRARY } = require('../src/lib/ingredient-library.js');
 const {
   FIREWORKS_API_URL,
+  DEEPSEEK_ULTRAFAST_MODEL,
+  KIMI_ULTRAFAST_MODEL,
   DEFAULT_MAX_TOKENS,
   buildFireworksPayload,
   extractFireworksResponse,
@@ -27,13 +29,13 @@ const {
 // Candidate models to test
 const CANDIDATE_MODELS = [
   {
-    name: 'DeepSeek V4.1 Flash',
-    id: 'accounts/fireworks/models/deepseek-v4p1-flash-1017',
+    name: 'DeepSeek V4.1 Flash Ultrafast',
+    id: DEEPSEEK_ULTRAFAST_MODEL,
     reasoningEffort: 'medium'
   },
   {
-    name: 'Kimi K3 Fast',
-    id: 'accounts/fireworks/routers/kimi-k3-fast',
+    name: 'Kimi K3.1 Pro Ultrafast',
+    id: KIMI_ULTRAFAST_MODEL,
     reasoningEffort: 'max'
   },
   {
