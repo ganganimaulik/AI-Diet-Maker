@@ -1,3 +1,4 @@
+import { generationInput } from '@/lib/generation-input';
 import { randomUUID } from 'node:crypto';
 import { isDayKey, dayKeys } from '@/lib/configurations';
 import { NextResponse } from 'next/server';
@@ -31,16 +32,8 @@ const DEFAULT_MAX_RETRIES = 3;
 interface GenerationRequestBody {
   day?: unknown;
   prompt?: unknown;
-  model?: unknown;
-  thinkingLevel?: unknown;
-  maxTokens?: unknown;
-  reasoningEffort?: unknown;
-  provider?: unknown;
   cacheable?: unknown;
   autoVerify?: unknown;
-  enterpriseAuthMethod?: unknown;
-  enterpriseProjectId?: unknown;
-  enterpriseLocation?: unknown;
 }
 
 interface PublicGenerationJob {
@@ -162,8 +155,8 @@ function serializeJob(job: IGenerationJob, config: IConfig | null, library: Ingr
 
 async function createOrReuseJob(
   day: string,
-  configHash: string,
-  body: GenerationRequestBody,
+  input: ReturnType<typeof generationInput>,
+  requestedVerification: unknown,
   config: IConfig
 ) {
   const active = await GenerationJob.findOne({
@@ -173,26 +166,23 @@ async function createOrReuseJob(
   if (active) return active;
 
   const now = new Date();
-  const maxTokens = normalizeMaxTokens(body.maxTokens ?? config.maxTokens);
-  // A hand-written prompt is judged against a brief the checker never saw, so
-  // those runs are never auto-verified regardless of the setting.
-  const cacheable = body.cacheable !== false;
-  const autoVerify = cacheable && (typeof body.autoVerify === 'boolean'
-    ? body.autoVerify
+  const { prompt, cacheable, configHash } = input;
+  const autoVerify = cacheable && (typeof requestedVerification === 'boolean'
+    ? requestedVerification
     : config.verificationAutoRetry !== false);
   const jobValues = {
     jobId: randomUUID(),
     day,
     status: 'queued' as const,
-    prompt: stringValue(body.prompt),
-    provider: stringValue(body.provider, config.provider || 'google-ai-studio'),
-    model: stringValue(body.model, config.model || 'gemini-3.7-flash'),
-    thinkingLevel: stringValue(body.thinkingLevel, config.thinkingLevel || 'default'),
-    maxTokens,
-    reasoningEffort: stringValue(body.reasoningEffort, config.reasoningEffort || 'default'),
-    enterpriseAuthMethod: stringValue(body.enterpriseAuthMethod, config.enterpriseAuthMethod || 'api-key'),
-    enterpriseProjectId: stringValue(body.enterpriseProjectId, config.enterpriseProjectId || ''),
-    enterpriseLocation: stringValue(body.enterpriseLocation, config.enterpriseLocation || 'global'),
+    prompt,
+    provider: config.provider || 'google-ai-studio',
+    model: config.model === 'custom' ? config.customModel : config.model,
+    thinkingLevel: config.thinkingLevel || 'default',
+    maxTokens: normalizeMaxTokens(config.maxTokens),
+    reasoningEffort: config.reasoningEffort || 'default',
+    enterpriseAuthMethod: config.enterpriseAuthMethod || 'api-key',
+    enterpriseProjectId: config.enterpriseProjectId || '',
+    enterpriseLocation: config.enterpriseLocation || 'global',
     configHash,
     cacheable,
     autoVerify,
@@ -245,7 +235,7 @@ export async function POST(req: Request) {
     if (!day) {
       return NextResponse.json({ error: 'A valid generation day is required.' }, { status: 400 });
     }
-    if (!stringValue(body.prompt).trim()) {
+    if (body.cacheable === false && !stringValue(body.prompt).trim()) {
       return NextResponse.json({ error: 'Prompt is required.' }, { status: 400 });
     }
 
@@ -256,9 +246,9 @@ export async function POST(req: Request) {
     }
 
     const library = await loadIngredientLibrary();
-    const configHash = computeConfigHash(config, day, library);
+    const input = generationInput(config, day, library, body);
     // Persist the job as queued; the whatsapp-worker claims and executes it.
-    const job = await createOrReuseJob(day, configHash, body, config);
+    const job = await createOrReuseJob(day, input, body.autoVerify, config);
 
     return NextResponse.json(
       { job: serializeJob(job, config, library) },

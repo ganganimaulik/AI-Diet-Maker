@@ -147,6 +147,8 @@ const SchedulerSchema = new Schema({
   userRecipientType: { type: String, enum: ['contact', 'group'], default: 'contact' },
   userRecipientId: { type: String, default: '' },
   userRecipientName: { type: String, default: '' },
+  lastCookDelivery: { type: String, default: '' },
+  lastSelfDelivery: { type: String, default: '' },
   lastSentDate: { type: String, default: '' },
   lastSentTime: { type: String, default: '' },
   lastError: { type: String, default: '' },

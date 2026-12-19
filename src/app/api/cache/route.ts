@@ -3,7 +3,7 @@ import { dbConnect, Config, GenerationJob, VerificationResult } from '@/lib/db';
 import { isAuthenticated } from '@/lib/auth';
 import { computeConfigHash } from '@/lib/config-hash';
 import { loadIngredientLibrary } from '@/lib/ingredient-store';
-import { clearPlans, resolveCurrentPlan, resolvePlanStatuses, storeCurrentPlan } from '@/lib/plan-cache';
+import { clearPlans, resolveCurrentPlan, resolvePlanStatuses } from '@/lib/plan-cache';
 import { dayKeys } from '@/lib/configurations';
 
 /**
@@ -117,45 +117,6 @@ export async function DELETE(req: Request) {
     }
   } catch (error) {
     console.error('Error in cache DELETE:', error);
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    );
-  }
-}
-
-/**
- * POST /api/cache — Save a cached response
- * Body: { day, responseText, thinkingText }
- */
-export async function POST(req: Request) {
-  try {
-    if (!(await isAuthenticated())) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    await dbConnect();
-    const body = await req.json();
-    const { day, responseText, thinkingText } = body;
-
-    if (!day) {
-      return NextResponse.json({ error: 'Day is required' }, { status: 400 });
-    }
-
-    // Compute current config hash
-    const config = await Config.findOne();
-    if (!config) {
-      return NextResponse.json({ error: 'No configuration found' }, { status: 404 });
-    }
-    const dayKey = day.toUpperCase();
-    const configHash = computeConfigHash(config, dayKey, await loadIngredientLibrary());
-
-    // Becomes the day's current plan; the one it replaces is archived
-    const cached = await storeCurrentPlan(dayKey, { configHash, responseText, thinkingText });
-
-    return NextResponse.json({ success: true, cached });
-  } catch (error) {
-    console.error('Error in cache POST:', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

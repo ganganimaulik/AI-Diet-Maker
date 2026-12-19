@@ -4,8 +4,9 @@ const qrcode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const { configurationNames, labelPlan } = require('./src/lib/configurations.js');
-const { compilePromptText, spaceCookMealBlocks } = require('./src/lib/compile-prompt.js');
-const { computeConfigHash } = require('./src/lib/compute-config-hash.js');
+const { spaceCookMealBlocks } = require('./src/lib/compile-prompt.js');
+const { deliverMessages } = require('./src/lib/scheduled-delivery.js');
+const { generationInput } = require('./src/lib/generation-input.js');
 const { loadIngredientLibrary } = require('./src/lib/ingredient-store.js');
 const { resolveCurrentPlan, storeCurrentPlan } = require('./src/lib/plan-cache.js');
 const {
@@ -527,7 +528,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
     // Run an immediate scheduler check once ready (after 5 seconds to let contacts/session stabilize)
     setTimeout(() => {
       console.log('Running immediate startup scheduler check...');
-      schedulerCheck(client);
+      runSchedulerCheck();
     }, 5000);
 
     // Force an initial backup after the session stabilizes (60 seconds)
@@ -685,7 +686,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   }
 
   // Start Scheduler Loop (check every 60 seconds)
-  setInterval(async () => {
+  async function runSchedulerCheck() {
     if (isSchedulerRunning) {
       console.log('Scheduler check skipped — previous execution still in progress.');
       return;
@@ -696,7 +697,8 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
     } finally {
       isSchedulerRunning = false;
     }
-  }, 60000);
+  }
+  setInterval(runSchedulerCheck, 60000);
 
   // Keep the durable runner off the serverless path while allowing all seven
   // day plans to execute at once. Atomic job claims still prevent duplicates
@@ -783,8 +785,7 @@ async function syncContacts(client) {
 // SCHEDULER CHECK & EXECUTION
 // -------------------------------------------------------------
 async function schedulerCheck(client) {
-  // No new sends once a reset or shutdown has started: a send cut off halfway
-  // is sent again in full after the restart, so the cook would get it twice.
+  // No new sends once a reset or shutdown has started.
   if (isShuttingDown) return;
   try {
     const scheduler = await Scheduler.findOne();
@@ -963,12 +964,11 @@ async function executeScheduledSend(client, scheduler, isTest = false, testTarge
 
     console.log(`Compiling diet prompt for ${isTomorrow ? 'tomorrow' : 'today'} (${targetDayName})...`);
     const library = await loadIngredientLibrary();
-    const prompt = compilePromptText(configDoc, { mode: 'single', selectedDay: targetDayName, library });
+    const { prompt, configHash: currentHash } = generationInput(configDoc, targetDayName, library, {});
 
     // 4. Check cache before calling Gemini API. A plan archived for this
     // exact config counts: it is restored rather than generated again.
     let generatedText;
-    const currentHash = computeConfigHash(configDoc, targetDayName, library);
     const { plan: cachedEntry, isValid: isCacheValid, restored } = await resolveCurrentPlan(targetDayName, currentHash);
 
     if (cachedEntry && isCacheValid && cachedEntry.responseText) {
@@ -1058,16 +1058,19 @@ async function executeScheduledSend(client, scheduler, isTest = false, testTarge
     const shouldSendCook = scheduler.recipientId && (!isTest || testTarget === 'cook' || testTarget === 'all');
     const shouldSendMyself = scheduler.userRecipientId && (!isTest || testTarget === 'myself' || testTarget === 'all');
 
-    if (shouldSendCook) {
-      console.log(`Sending WhatsApp Cook message to ${scheduler.recipientName || scheduler.recipientId}...`);
-      await client.sendMessage(scheduler.recipientId, cookMessageToSend);
-      console.log('WhatsApp Cook message sent successfully!');
-    }
-    if (shouldSendMyself) {
-      console.log(`Sending WhatsApp Myself message to ${scheduler.userRecipientName || scheduler.userRecipientId}...`);
-      await client.sendMessage(scheduler.userRecipientId, formatMarkdownForWhatsApp(userMessageToSend));
-      console.log('WhatsApp Myself message sent successfully!');
-    }
+    await deliverMessages({
+      client,
+      scheduler,
+      windowKey: isTest ? null : localDate + (isTomorrow ? ':afternoon' : ':morning'),
+      messages: [
+        { role: 'cook', recipient: shouldSendCook && scheduler.recipientId, text: cookMessageToSend },
+        { role: 'myself', recipient: shouldSendMyself && scheduler.userRecipientId, text: formatMarkdownForWhatsApp(userMessageToSend) }
+      ],
+      checkpoint: async (field, key) => {
+        const result = await Scheduler.updateOne({ _id: scheduler._id }, { $set: { [field]: key } });
+        if (!result.matchedCount) throw new Error('Scheduler no longer exists.');
+      }
+    });
 
     // 7. Update scheduler states on Success
     if (!isTest) {
@@ -1494,6 +1497,15 @@ async function runNextGenerationJob() {
     configDoc = await Config.findOne();
     if (!configDoc) throw new Error('No configuration found for this generation job.');
 
+    // A queued job can outlive a settings edit. Never mix a saved prompt
+    // with a different model, diet or ingredient table during verification.
+    const jobLibrary = job.cacheable ? await loadIngredientLibrary() : [];
+    // Recompile legacy queued jobs too, since their text came from a browser.
+    const input = generationInput(configDoc, job.day, jobLibrary, job);
+    if (job.cacheable && input.configHash !== job.configHash) {
+      throw new Error('Settings changed while this plan was queued. Generate it again.');
+    }
+
     // A non-cacheable run came from a hand-written prompt, so the checker —
     // which re-derives everything from the *compiled* prompt — would be judging
     // a plan against a brief it was never given. Those runs stay unverified.
@@ -1523,8 +1535,8 @@ async function runNextGenerationJob() {
       // The base prompt is never mutated — each retry appends the previous
       // attempt's findings to the pristine original, so feedback cannot pile up.
       const prompt = rejectedIssues
-        ? job.prompt + buildRetryFeedback(configurationNames(configDoc)[job.day], attempt - 1, rejectedIssues, rejectedFeasibility)
-        : job.prompt;
+        ? input.prompt + buildRetryFeedback(configurationNames(configDoc)[job.day], attempt - 1, rejectedIssues, rejectedFeasibility)
+        : input.prompt;
 
       console.log(
         `Generating plan for ${job.day} via ${configDoc.provider || 'google-ai-studio'}`
@@ -1576,9 +1588,7 @@ async function runNextGenerationJob() {
           aiReview: !!configDoc.verificationAiReview,
           configHash: job.configHash,
           signal: cancelController.signal,
-          // Read per attempt: a row fixed while the job runs is picked up by
-          // the next check, like any other config edit.
-          library: await loadIngredientLibrary()
+          library: jobLibrary
         });
       } catch (err) {
         if (isGenerationCancelledError(err) || cancelObserved) throw err;

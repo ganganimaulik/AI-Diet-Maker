@@ -7,7 +7,7 @@ export interface CacheEntryStatus {
 }
 
 /**
- * Per-day cached diet plan status + CRUD against /api/cache — extracted from page.tsx.
+ * Per-day cached diet plan status, reads and deletion against /api/cache — extracted from page.tsx.
  *
  * `onPlansReplaced` hears about days whose cached plan is a different plan
  * than the last status showed: a generation finished, or going back to an
@@ -70,20 +70,6 @@ export function useDietCache(
     return null;
   };
 
-  // Save a response to cache
-  const saveToCache = async (day: string, responseText: string, thinkingText: string) => {
-    try {
-      await fetch('/api/cache', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ day, responseText, thinkingText })
-      });
-      fetchCacheStatus();
-    } catch (e) {
-      console.error('Error saving to cache:', e);
-    }
-  };
-
   // Clear cache for a specific day or all days
   const clearCache = async (day?: string) => {
     try {
@@ -119,7 +105,6 @@ export function useDietCache(
     cacheStatus,
     fetchCacheStatus,
     checkCache,
-    saveToCache,
     clearCache
   };
 }

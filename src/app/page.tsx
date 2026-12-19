@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
+import { fetchSavedConfig } from '@/lib/config-load';
 import { compilePromptText } from '@/lib/compile-prompt';
 import { configurationNames, isDayKey, labelPlan } from '@/lib/configurations';
 import { Config, DayOutput, DayProgress, GenerationJob, VerificationAttempt, VerificationIssue, DEFAULT_CONFIG, normalizeConfig, stableStringify } from '@/lib/types';
@@ -130,6 +131,7 @@ export default function Home() {
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
   const names = configurationNames(config);
   const [savedConfig, setSavedConfig] = useState<Config | null>(null);
+  const [configLoadFailed, setConfigLoadFailed] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [currentView, setCurrentView] = useState<'planner' | 'assistant' | 'connections'>('planner');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('builder');
@@ -340,26 +342,18 @@ export default function Home() {
 
   // Load config from the database into local state (shared by initial load & login)
   const loadConfig = async () => {
-    const [configRes] = await Promise.all([fetch('/api/config'), ingredientLibrary.load()]);
-    const configData = await configRes.json();
-
-    if (configData.config) {
-      const normalized = normalizeConfig(configData.config);
+    try {
+      const [loaded] = await Promise.all([fetchSavedConfig(), ingredientLibrary.load()]);
+      const normalized = normalizeConfig(loaded);
       selectedDayRef.current = normalized.selectedGenerationDay || 'MONDAY';
       setConfig(normalized);
       setSavedConfig(normalized);
       builderHistory.load(normalized);
-    } else {
-      // First time setup, save default config to DB
-      await fetch('/api/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(DEFAULT_CONFIG)
-      });
-      selectedDayRef.current = DEFAULT_CONFIG.selectedGenerationDay || 'MONDAY';
-      setConfig(DEFAULT_CONFIG);
-      setSavedConfig(DEFAULT_CONFIG);
-      builderHistory.load(DEFAULT_CONFIG);
+      setConfigLoadFailed(false);
+    } catch (error) {
+      console.error('Error loading configuration:', error);
+      setConfigLoadFailed(true);
+      return;
     }
     whatsapp.fetchWhatsAppStatus();
     whatsapp.fetchContacts();
@@ -918,11 +912,6 @@ export default function Home() {
     // regenerating any other day falls back to the compiled prompt.
     const useCustomPrompt = isCustomMode && day === (config.selectedGenerationDay || 'MONDAY');
 
-    // Compile for the pinned day — the user may switch days while this runs
-    const dayPrompt = useCustomPrompt
-      ? activePrompt
-      : compilePromptText(cfg, { mode: 'single', selectedDay: day, library: libraryEntries });
-
     // Check cache first (unless forcing regeneration)
     if (!forceRegenerate && !useCustomPrompt) {
       const cached = await checkCache(day);
@@ -946,30 +935,10 @@ export default function Home() {
     setDayOutput(day, '', '', false);
 
     try {
-      const selectedModel = cfg.model === 'custom' ? cfg.customModel : cfg.model;
       const res = await fetch('/api/generate', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': cfg.apiKey,
-          'x-fireworks-api-key': cfg.fireworksApiKey || ''
-        },
-        body: JSON.stringify({
-          prompt: dayPrompt,
-          model: selectedModel,
-          thinkingLevel: cfg.thinkingLevel,
-          maxTokens: cfg.maxTokens || 0,
-          reasoningEffort: cfg.reasoningEffort || 'default',
-          provider: cfg.provider || 'google-ai-studio',
-          fireworksApiKey: cfg.fireworksApiKey,
-          enterpriseAuthMethod: cfg.enterpriseAuthMethod || 'api-key',
-          enterpriseApiKey: cfg.enterpriseApiKey,
-          enterpriseProjectId: cfg.enterpriseProjectId,
-          enterpriseLocation: cfg.enterpriseLocation || 'global',
-          enterpriseServiceAccountJson: cfg.enterpriseServiceAccountJson,
-          day,
-          cacheable: !useCustomPrompt
-        })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(useCustomPrompt ? { day, cacheable: false, prompt: activePrompt } : { day })
       });
       const data: unknown = await res.json().catch(() => null);
       if (!res.ok) {
@@ -1174,8 +1143,6 @@ export default function Home() {
       return next;
     });
 
-    const selectedModel = config.model === 'custom' ? config.customModel : config.model;
-
     const promises = daysToRun.map(async (day) => {
       try {
         // Check if a valid cached entry already exists for this day; if so, skip API call
@@ -1193,30 +1160,10 @@ export default function Home() {
           return;
         }
 
-        const dayPrompt = compilePromptText(config, { mode: 'single', selectedDay: day, library: libraryEntries });
         const res = await fetch('/api/generate', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': config.apiKey,
-            'x-fireworks-api-key': config.fireworksApiKey || ''
-          },
-          body: JSON.stringify({
-            prompt: dayPrompt,
-            model: selectedModel,
-            thinkingLevel: config.thinkingLevel,
-            maxTokens: config.maxTokens || 0,
-            reasoningEffort: config.reasoningEffort || 'default',
-            provider: config.provider || 'google-ai-studio',
-            fireworksApiKey: config.fireworksApiKey,
-            enterpriseAuthMethod: config.enterpriseAuthMethod || 'api-key',
-            enterpriseApiKey: config.enterpriseApiKey,
-            enterpriseProjectId: config.enterpriseProjectId,
-            enterpriseLocation: config.enterpriseLocation || 'global',
-            enterpriseServiceAccountJson: config.enterpriseServiceAccountJson,
-            day,
-            cacheable: true
-          })
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ day })
         });
         const data: unknown = await res.json().catch(() => null);
         if (!res.ok) {
@@ -1383,7 +1330,16 @@ export default function Home() {
     }
   });
 
-  if (isAuthenticatedState === null || !isMounted) {
+  if (isMounted && isAuthenticatedState && !savedConfig && configLoadFailed) {
+    return (
+      <div className="loading-container" style={{ minHeight: '100dvh' }}>
+        <p role="alert">Couldn’t load your saved configuration. No changes were made.</p>
+        <button className="btn-primary" onClick={() => window.location.reload()}>Try again</button>
+      </div>
+    );
+  }
+
+  if (!isMounted || isAuthenticatedState === null || (isAuthenticatedState && !savedConfig)) {
     return (
       <div className="loading-container" style={{ minHeight: '100dvh' }}>
         <div className="spinner"></div>

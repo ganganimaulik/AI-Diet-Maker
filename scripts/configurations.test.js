@@ -170,3 +170,79 @@ test('app commands require separate approval, resolve known days and reject sens
     assert.deepEqual(checkAppAction(config, card.operations), card);
   }
 });
+
+test('failed configuration reads never write defaults and can be retried', async () => {
+  const { fetchSavedConfig } = require('../src/lib/config-load');
+  const saved = fixture();
+  const responses = [
+    Response.json({ error: 'Internal server error' }, { status: 500 }),
+    Response.json({ config: saved }, { status: 403 }),
+    Response.json({}),
+    Response.json({ config: {} }),
+    new Response('invalid JSON'),
+    Response.json({ config: saved })
+  ];
+  const requests = [];
+  const request = async (url, options) => {
+    requests.push([url, options?.method || 'GET']);
+    return responses.shift();
+  };
+  for (let i = 0; i < 5; i++) await assert.rejects(fetchSavedConfig(request));
+  assert.deepEqual(await fetchSavedConfig(request), saved);
+  assert.deepEqual(requests, Array(6).fill(['/api/config', 'GET']));
+});
+
+test('cached generation ignores stale client text and uses the saved diet and library together', () => {
+  const { generationInput } = require('../src/lib/generation-input');
+  const config = new Config(fixture());
+  const library = [{ name: 'Rice', aliases: [], kcal: 321, protein: 7, carbs: 75, fat: 1, sodium: 1, potassium: 5 }];
+  const previous = generationInput(config, 'MONDAY', library, {});
+  config.global.dailyCalorieTarget = 1900;
+  library[0].kcal = 345;
+  const current = generationInput(config, 'MONDAY', library, { prompt: previous.prompt });
+  assert.equal(current.cacheable, true);
+  assert.match(current.prompt, /Daily Calorie Target: 1900 kcal/);
+  assert.match(current.prompt, /345/);
+  assert.notEqual(current.configHash, previous.configHash);
+  assert.equal(current.configHash, computeConfigHash(config, 'MONDAY', library));
+  const custom = generationInput(config, 'MONDAY', library, { prompt: 'Custom', cacheable: false });
+  assert.equal(custom.prompt, 'Custom');
+  assert.equal(custom.cacheable, false);
+});
+
+for (const failed of ['cook', 'myself']) {
+  test(`scheduled retry after restart only resends to failed recipient (${failed})`, async () => {
+    const { Scheduler } = require('../src/lib/models');
+    const { deliverMessages } = require('../src/lib/scheduled-delivery');
+    const saved = new Scheduler();
+    const calls = [];
+    const messages = ['cook', 'myself'].map(role => ({ role, recipient: role, text: role }));
+    let offline = true;
+    const send = (windowKey) => deliverMessages({
+      client: { async sendMessage(id) {
+        calls.push(id);
+        if (offline && id === failed) throw new Error('offline');
+      } },
+      scheduler: Scheduler.hydrate(saved.toObject()),
+      checkpoint: async (field, key) => saved.set(field, key),
+      windowKey,
+      messages
+    });
+    const morning = '2026-12-19:morning';
+    await assert.rejects(send(morning), /offline/);
+    offline = false;
+    await send(morning);
+    await send(morning);
+    assert.deepEqual(calls, ['cook', 'myself', failed]);
+    calls.length = 0;
+    await send(null);
+    await send(morning);
+    assert.deepEqual(calls, ['cook', 'myself']);
+    calls.length = 0;
+    messages[0].recipient = 'new cook';
+    await send(morning);
+    await send('2026-12-19:afternoon');
+    await send('2026-12-20:morning');
+    assert.deepEqual(calls, ['new cook', 'new cook', 'myself', 'new cook', 'myself']);
+  });
+}
