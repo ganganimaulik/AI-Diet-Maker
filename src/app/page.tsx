@@ -1236,6 +1236,7 @@ export default function Home() {
           setCurrentView('connections');
           return;
         case 'edit_schedule': {
+          if (!whatsapp.schedulerLoaded) throw new Error('Wait for the WhatsApp schedule to load and try again.');
           const patch = JSON.parse(input);
           if ('recipientName' in patch || 'userRecipientName' in patch) {
             const contacts = await whatsapp.fetchContacts();
@@ -1261,7 +1262,10 @@ export default function Home() {
         case 'test_cook':
         case 'test_myself': {
           setCurrentView('connections');
-          if (command === 'save_schedule') return whatsapp.saveSchedulerSettings();
+          if (command === 'save_schedule') {
+            if (!whatsapp.schedulerLoaded) throw new Error('Wait for the WhatsApp schedule to load and try again.');
+            return whatsapp.saveSchedulerSettings();
+          }
           if (command === 'reset_whatsapp') return whatsapp.handleResetWhatsapp();
           if (command === 'open_settings') return;
           const cook = command === 'test_cook';
@@ -1556,7 +1560,11 @@ export default function Home() {
               workerDetails={whatsapp.workerDetails}
             />
 
-            <SchedulerCard whatsapp={whatsapp} />
+            {whatsapp.schedulerLoaded && savedConfig ? (
+              <SchedulerCard whatsapp={whatsapp} config={savedConfig} />
+            ) : (
+              <p role="status">Loading WhatsApp schedule…</p>
+            )}
 
             <SchedulerLogsCard schedulerState={whatsapp.schedulerState} />
           </div>

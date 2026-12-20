@@ -246,3 +246,50 @@ for (const failed of ['cook', 'myself']) {
     assert.deepEqual(calls, ['new cook', 'new cook', 'myself', 'new cook', 'myself']);
   });
 }
+
+const { Scheduler } = require('../src/lib/models');
+const { scheduledDiet, deliveryDay, validateWeeklyPlan } = require('../src/lib/weekly-plan');
+const { generationInput: scheduledInput } = require('../src/lib/generation-input');
+
+test('weekly WhatsApp choices persist and use the selected ingredients and calorie target', async () => {
+  const data = fixture();
+  data.dailyVariables[extra] = [{ mealId: 'veg', name: 'Carrot', weight: '50' }];
+  const config = new Config(data);
+  const weeklyPlan = {
+    MONDAY: { dietId: extra, calories: 2300 },
+    FRIDAY: { dietId: extra, calories: 1800 },
+    SUNDAY: { dietId: extra }
+  };
+  validateWeeklyPlan(weeklyPlan, config);
+  const scheduler = new Scheduler({ weeklyPlan });
+  await scheduler.validate();
+  assert.deepEqual(scheduler.toJSON().weeklyPlan, weeklyPlan);
+  const monday = scheduledDiet(config, scheduler.weeklyPlan, 'MONDAY');
+  const friday = scheduledDiet(config, weeklyPlan, 'FRIDAY');
+  const sunday = scheduledDiet(config, weeklyPlan, 'SUNDAY');
+  const input = choice => scheduledInput(choice.config, choice.dietId, [], {});
+  assert.match(input(monday).prompt, /Carrot/);
+  assert.match(input(monday).prompt, /2300 kcal/);
+  assert.match(input(friday).prompt, /1800 kcal/);
+  assert.notEqual(input(monday).configHash, input(friday).configHash);
+  assert.notEqual(monday.cacheKey, extra);
+  assert.equal(sunday.cacheKey, extra);
+  assert.equal(config.global.dailyCalorieTarget, 2000);
+  assert.equal(scheduledDiet(config, undefined, 'TUESDAY').cacheKey, 'TUESDAY');
+  assert.equal(scheduledDiet(config, { MONDAY: { calories: 1700 } }, 'MONDAY').dietId, 'MONDAY');
+});
+
+test('invalid weekly entries cannot silently switch to a different diet', () => {
+  for (const row of [{ dietId: extra }, { calories: 0 }, { calories: 1.5 }, { calories: '2000' }]) {
+    assert.throws(() => validateWeeklyPlan({ MONDAY: row }, fixture()));
+    assert.throws(() => scheduledDiet(fixture(), { MONDAY: row }, 'MONDAY'));
+  }
+  assert.throws(() => validateWeeklyPlan({ TODAY: {} }, fixture()));
+});
+
+test('WhatsApp uses the local target weekday at the afternoon cutoff and across DST', () => {
+  const india = date => deliveryDay(new Date(date), 'Asia/Kolkata');
+  assert.deepEqual(india('2026-12-20T08:29Z'), { day: 'SUNDAY', isTomorrow: false });
+  assert.deepEqual(india('2026-12-20T08:30Z'), { day: 'MONDAY', isTomorrow: true });
+  assert.equal(deliveryDay(new Date('2026-03-08T04:30Z'), 'America/New_York').day, 'SUNDAY');
+});

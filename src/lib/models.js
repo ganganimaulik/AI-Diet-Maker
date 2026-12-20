@@ -138,6 +138,14 @@ const ContactSchema = new Schema({
 
 // 4. Scheduler Schema
 const SchedulerSchema = new Schema({
+  weeklyPlan: {
+    type: Map,
+    of: new Schema({
+      dietId: String,
+      calories: { type: Number, min: 1, validate: Number.isSafeInteger }
+    }, { _id: false }),
+    default: () => ({})
+  },
   isEnabled: { type: Boolean, default: false },
   targetTime: { type: String, default: '14:00' },
   timezone: { type: String, default: 'Asia/Kolkata' },

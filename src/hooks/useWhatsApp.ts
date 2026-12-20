@@ -38,9 +38,12 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
     retryCount: 0,
     nextRetryTime: 0,
   });
+  const [schedulerLoaded, setSchedulerLoaded] = useState(false);
   const [isSchedulerDirty, setIsSchedulerDirtyState] = useState(false);
   const isSchedulerDirtyRef = useRef(false);
+  const revision = useRef(0);
   const setIsSchedulerDirty = (value: boolean) => {
+    revision.current++;
     isSchedulerDirtyRef.current = value;
     setIsSchedulerDirtyState(value);
   };
@@ -54,14 +57,16 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
   const [isResettingWhatsapp, setIsResettingWhatsapp] = useState(false);
 
   const fetchWhatsAppStatus = async () => {
+    const atStart = revision.current;
     try {
       const res = await fetch('/api/whatsapp/status');
       if (res.ok) {
         const data = await res.json();
         if (data.state) setWhatsappState(data.state);
         if (data.scheduler) {
-          if (!isSchedulerDirtyRef.current) {
+          if (!isSchedulerDirtyRef.current && atStart === revision.current) {
             setSchedulerState(data.scheduler);
+            setSchedulerLoaded(true);
           } else {
             // Merge background updates into local state without losing user edits
             setSchedulerState(prev => ({
@@ -123,14 +128,20 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
   };
 
   // Save Scheduler data to MongoDB
-  const saveSchedulerDb = async (stateToSave: SchedulerState) => {
+  const saveSchedulerDb = async (stateToSave: Partial<SchedulerState>) => {
+    const atStart = ++revision.current;
     const res = await fetch('/api/whatsapp/status', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(stateToSave)
     });
     if (!res.ok) {
-      throw new Error('Failed to save scheduler settings.');
+      const data = await res.json();
+      throw new Error(data.error || 'Failed to save scheduler settings.');
+    }
+    if (revision.current === atStart) {
+      revision.current++;
+      if (stateToSave === schedulerState) setIsSchedulerDirty(false);
     }
   };
 
@@ -159,10 +170,9 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
         }
       }
       await saveSchedulerDb(schedulerState);
-      setIsSchedulerDirty(false);
       alert('Scheduler settings saved successfully!');
-    } catch {
-      alert('Failed to save scheduler settings.');
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Failed to save scheduler settings.');
     } finally {
       setIsSavingScheduler(false);
     }
@@ -181,7 +191,6 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
 
       // Save scheduler settings first to ensure the recipient JID is updated in the DB
       await saveSchedulerDb(schedulerState);
-      setIsSchedulerDirty(false);
 
       const res = await fetch('/api/whatsapp/send-test', {
         method: 'POST',
@@ -221,6 +230,7 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
   return {
     whatsappState,
     schedulerState,
+    schedulerLoaded,
     setSchedulerState,
     isSchedulerDirty,
     setIsSchedulerDirty,

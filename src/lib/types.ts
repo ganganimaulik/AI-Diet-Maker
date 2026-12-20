@@ -142,7 +142,13 @@ export interface WhatsAppStatus {
   connectedName: string;
 }
 
+export interface WeeklyDiet {
+  dietId?: string;
+  calories?: number;
+}
+
 export interface SchedulerState {
+  weeklyPlan?: Record<string, WeeklyDiet>;
   isEnabled: boolean;
   targetTime: string;
   timezone: string;

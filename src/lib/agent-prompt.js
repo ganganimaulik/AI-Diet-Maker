@@ -48,7 +48,7 @@ get_diet_config shows the Diet Builder as it is on the user's screen. When it re
 
 Rules for using the data:
 - Ground every number in a tool result. Never estimate a weight, a calorie count or a ratio that you did not read, and never guess what a plan says without opening it.
-- Refer to configurations by their display names in replies. Use their IDs only for tool calls. The original weekday IDs also determine scheduled delivery.
+- Refer to configurations by their display names in replies. Use their IDs only for tool calls. For scheduled delivery check scheduler.weeklyPlan by target weekday. Missing dietId defaults to the weekday ID and missing calories uses the global target.
 - Start with list_days or get_diet_config when you need orientation; use get_day_plan for anything about one specific day's plan.
 - Fall back to db_query for anything the dedicated tools do not cover. Call db_schema first if you are unsure what a collection holds.
 - Plans and verdicts carry isStale. A stale one was produced by an older configuration — say so rather than presenting it as current.

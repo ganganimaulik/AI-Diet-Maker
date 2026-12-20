@@ -1,12 +1,15 @@
 'use client';
 import { WhatsAppHook } from '@/hooks/useWhatsApp';
+import { configurationNames, WEEKDAYS } from '@/lib/configurations';
+import type { Config, WeeklyDiet } from '@/lib/types';
 import ContactPicker from './ContactPicker';
 
 interface SchedulerCardProps {
   whatsapp: WhatsAppHook;
+  config: Config;
 }
 
-export default function SchedulerCard({ whatsapp }: SchedulerCardProps) {
+export default function SchedulerCard({ whatsapp, config }: SchedulerCardProps) {
   const {
     whatsappState,
     schedulerState,
@@ -20,17 +23,25 @@ export default function SchedulerCard({ whatsapp }: SchedulerCardProps) {
     handleSendTestMessage
   } = whatsapp;
 
-  // Update recipient fields and auto-save to DB (used by both pickers)
-  const applyRecipientChange = (fields: Partial<typeof schedulerState>) => {
-    const newState = { ...schedulerState, ...fields };
-    setSchedulerState(newState);
+  const names = configurationNames(config);
+  const updateDay = (day: string, patch: WeeklyDiet) => {
     setIsSchedulerDirty(true);
-    saveSchedulerDb(newState)
-      .then(() => setIsSchedulerDirty(false))
-      .catch(e => {
-        console.error('Failed to auto-save:', e);
-        setIsSchedulerDirty(false);
-      });
+    setSchedulerState(prev => ({
+      ...prev,
+      weeklyPlan: {
+        ...prev.weeklyPlan,
+        [day]: { ...prev.weeklyPlan?.[day], ...patch }
+      }
+    }));
+  };
+
+  // Recipient auto-save should never publish unfinished weekly edits.
+  const applyRecipientChange = (fields: Partial<typeof schedulerState>) => {
+    setSchedulerState(prev => ({ ...prev, ...fields }));
+    saveSchedulerDb(fields).catch(() => {
+      setIsSchedulerDirty(true);
+      alert('Could not save the recipient. Please use Save Settings to retry.');
+    });
   };
 
   return (
@@ -136,6 +147,47 @@ export default function SchedulerCard({ whatsapp }: SchedulerCardProps) {
             userRecipientType: 'contact'
           })}
         />
+      </div>
+
+      <div className="weekly-plan">
+        <h4>Weekly diets</h4>
+        <p>Choose a saved diet for each day. Blank calories use the global target of {config.global.dailyCalorieTarget} kcal. Sends from 2 PM onward use the next day’s plan.</p>
+        <div className="weekly-plan-row form-label" aria-hidden="true">
+          <span>Day</span><span>Saved diet</span><span>kcal</span>
+        </div>
+        {WEEKDAYS.map(day => {
+          const label = day[0] + day.slice(1).toLowerCase();
+          const entry = schedulerState.weeklyPlan?.[day];
+          const dietId = entry?.dietId ?? day;
+          return (
+            <div key={day} className="weekly-plan-row">
+              <span>{label}</span>
+              <select
+                aria-label={label + ' diet'}
+                className="form-input form-input--compact"
+                value={dietId}
+                title={names[dietId]}
+                onChange={e => updateDay(day, { dietId: e.target.value })}
+              >
+                {!names[dietId] && <option value={dietId} disabled>Choose a diet</option>}
+                {Object.entries(names).map(([id, name]) => (
+                  <option key={id} value={id}>{name}</option>
+                ))}
+              </select>
+              <input
+                aria-label={label + ' calories'}
+                type="number"
+                min="1"
+                step="1"
+                inputMode="numeric"
+                className="form-input form-input--compact"
+                placeholder={String(config.global.dailyCalorieTarget)}
+                value={entry?.calories ?? ''}
+                onChange={e => updateDay(day, { calories: e.target.value === '' ? undefined : Number(e.target.value) })}
+              />
+            </div>
+          );
+        })}
       </div>
 
       <div className="settings-actions">

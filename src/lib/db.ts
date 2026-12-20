@@ -156,6 +156,7 @@ export interface IContact {
 }
 
 export interface IScheduler {
+  weeklyPlan?: Map<string, import('./types').WeeklyDiet>;
   isEnabled: boolean;
   targetTime: string; // "14:00" (24h format HH:MM)
   timezone: string; // "Asia/Kolkata"

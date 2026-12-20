@@ -4649,3 +4649,38 @@ input[type="radio"]:disabled {
     max-width: 100%;
   }
 }
+
+.weekly-plan {
+  margin: 1rem 0 1.5rem;
+}
+
+.weekly-plan p {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: 0.4rem 0 1rem;
+}
+
+.weekly-plan-row {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) 5rem;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.5rem;
+}
+
+.weekly-plan-row:not(.form-label) {
+  font-size: 0.85rem;
+}
+
+.weekly-plan-row .form-input {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 480px) {
+  .weekly-plan-row {
+    grid-template-columns: 5rem minmax(0, 1fr) 4.25rem;
+    gap: 0.35rem;
+  }
+}

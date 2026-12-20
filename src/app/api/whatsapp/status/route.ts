@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
-import { dbConnect, WhatsAppState, Scheduler } from '@/lib/db';
+import { dbConnect, Config, WhatsAppState, Scheduler } from '@/lib/db';
 import { isAuthenticated } from '@/lib/auth';
+
+import { validateWeeklyPlan } from '@/lib/weekly-plan';
 
 export async function GET() {
   try {
@@ -83,6 +85,7 @@ export async function POST(req: Request) {
     }
 
     const {
+      weeklyPlan,
       isEnabled,
       targetTime,
       timezone,
@@ -95,10 +98,20 @@ export async function POST(req: Request) {
     } = await req.json();
     await dbConnect();
 
+    if (weeklyPlan !== undefined) {
+      const config = await Config.findOne().select('dailyVariables').lean();
+      try {
+        validateWeeklyPlan(weeklyPlan, config);
+      } catch (error) {
+        return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+      }
+    }
+
     const updatedScheduler = await Scheduler.findOneAndUpdate(
       {},
       {
         $set: {
+          ...(weeklyPlan !== undefined && { weeklyPlan }),
           isEnabled,
           targetTime,
           timezone,

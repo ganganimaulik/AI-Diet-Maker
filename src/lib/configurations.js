@@ -1,4 +1,4 @@
-// The original slots keep their database keys and calendar assignments for
+// The original slots keep their database keys and default calendar assignments for
 // scheduled delivery. Additional slots only need an entry in dailyVariables.
 const WEEKDAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 

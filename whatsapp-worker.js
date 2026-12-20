@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { configurationNames, labelPlan } = require('./src/lib/configurations.js');
 const { spaceCookMealBlocks } = require('./src/lib/compile-prompt.js');
+const { deliveryDay, scheduledDiet } = require('./src/lib/weekly-plan.js');
 const { deliverMessages } = require('./src/lib/scheduled-delivery.js');
 const { generationInput } = require('./src/lib/generation-input.js');
 const { loadIngredientLibrary } = require('./src/lib/ingredient-store.js');
@@ -943,33 +944,17 @@ async function executeScheduledSend(client, scheduler, isTest = false, testTarge
       throw new Error('AI API Key or credentials are missing.');
     }
 
-    // 3. Compile prompt for target day
-    const localTime = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-    const [currHour, currMinute] = localTime.split(':');
-    const currHourInt = parseInt(currHour);
-    const currMinuteInt = parseInt(currMinute);
-    const currTotalMinutes = currHourInt * 60 + currMinuteInt;
-
-    // If afternoon/evening window (after 2 PM / 14:00), we send for tomorrow (the next day)
-    let isTomorrow = false;
-    if (currTotalMinutes >= 14 * 60 && currTotalMinutes <= 23 * 60 + 59) {
-      isTomorrow = true;
-    }
-
-    let targetDate = now;
-    if (isTomorrow) {
-      targetDate = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    }
-    const targetDayName = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'long' }).format(targetDate).toUpperCase();
-
-    console.log(`Compiling diet prompt for ${isTomorrow ? 'tomorrow' : 'today'} (${targetDayName})...`);
+    // 3. Resolve the calendar day independently from the diet configuration.
+    const { day: targetDayName, isTomorrow } = deliveryDay(now, timezone);
+    const { config, dietId, cacheKey } = scheduledDiet(configDoc, scheduler.weeklyPlan, targetDayName);
+    console.log(`Compiling ${dietId} for ${targetDayName} at ${config.global.dailyCalorieTarget} kcal...`);
     const library = await loadIngredientLibrary();
-    const { prompt, configHash: currentHash } = generationInput(configDoc, targetDayName, library, {});
+    const { prompt, configHash: currentHash } = generationInput(config, dietId, library, {});
 
     // 4. Check cache before calling Gemini API. A plan archived for this
     // exact config counts: it is restored rather than generated again.
     let generatedText;
-    const { plan: cachedEntry, isValid: isCacheValid, restored } = await resolveCurrentPlan(targetDayName, currentHash);
+    const { plan: cachedEntry, isValid: isCacheValid, restored } = await resolveCurrentPlan(cacheKey, currentHash);
 
     if (cachedEntry && isCacheValid && cachedEntry.responseText) {
       console.log(
@@ -996,7 +981,7 @@ async function executeScheduledSend(client, scheduler, isTest = false, testTarge
       // Save to cache after successful generation; the plan it replaces is
       // archived so its config can have it back later.
       try {
-        await storeCurrentPlan(targetDayName, {
+        await storeCurrentPlan(cacheKey, {
           configHash: currentHash,
           responseText: generatedText,
           thinkingText: thinkingText || ''
@@ -1008,7 +993,7 @@ async function executeScheduledSend(client, scheduler, isTest = false, testTarge
     }
     
     // 5. Extract Part 1 (Myself) and Part 2 (Cook instructions)
-    const planName = configurationNames(configDoc)[targetDayName];
+    const planName = configurationNames(configDoc)[dietId];
     generatedText = labelPlan(generatedText, planName);
     const userMessageToSend = extractMyselfInstructions(generatedText, planName);
     const cookMessageToSend = extractCookInstructions(generatedText, planName);
