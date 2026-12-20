@@ -54,13 +54,14 @@ const OPERATION_SCHEMA = {
       type: 'string',
       description: 'Configuration name (empty for automatic), exact library row name, or add_meal / add_ingredient: its name. update_meal / update_ingredient: a new name, only when renaming.'
     },
+    quantity: { type: 'number', description: 'Fixed daily item count, only when requested. Omit weight and AUTO. Keep the count out of the name.' },
     weight: {
       type: 'number',
       description: "Fixed amount in grams — the whole day's total, never per meal. Makes the ingredient fixed and clears any AUTO range."
     },
     isAuto: {
       type: 'boolean',
-      description: 'true: the plan generator solves the amount (clears the fixed weight). false: back to a fixed amount, so pass weight too.'
+      description: 'true: the plan generator solves the amount (clears the fixed weight). false: back to a fixed amount, so pass weight or quantity too.'
     },
     minGrams: { type: 'number', description: 'AUTO lower bound in grams. 0 removes it.' },
     maxGrams: { type: 'number', description: 'AUTO upper bound in grams. 0 removes it.' },

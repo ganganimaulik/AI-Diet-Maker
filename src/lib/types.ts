@@ -6,6 +6,7 @@ import { resolveFireworksModel } from './fireworks-helpers';
 export interface Ingredient {
   name: string;
   weight: string;
+  quantity?: string;
   isAuto: boolean;
   disabled?: boolean;
   personalOnly?: boolean;

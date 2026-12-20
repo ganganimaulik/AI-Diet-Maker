@@ -30,7 +30,7 @@
  * one missing and one invented ingredient per meal.
  */
 
-const { referenceEntriesFor, formatReferenceLine } = require('./ingredient-library.js');
+const { gramsPerItem, referenceEntriesFor, formatReferenceLine } = require('./ingredient-library.js');
 
 const { configurationNames, dayKeys, activeMealsForDay, isMealActiveOnDay } = require('./configurations.js');
 
@@ -126,6 +126,10 @@ function ingredientSuffix(ing) {
 
 /** "[AUTO]" / "[AUTO, min 60g, max 400g]" / "120g". */
 function weightLabel(ing) {
+  if (ing.quantity !== undefined) {
+    const size = gramsPerItem(ing.name);
+    return `${ing.quantity} pc (nutrition only: ${size ? size + 'g per item' : 'estimate a standard edible serving per item'})`;
+  }
   if (!ing.isAuto) return `${ing.weight}g`;
   const constraints = [];
   if (ing.minGrams) constraints.push(`min ${ing.minGrams}g`);
@@ -206,9 +210,12 @@ function compilePromptText(c, options) {
     .map((meal, idx) => `- Meal ${idx + 1} (${meal.name}): eaten ${meal.mealsPerDay} time${meal.mealsPerDay > 1 ? 's' : ''} per day${(meal.cookQuantityMode || 'daily') === 'per-meal' ? ' [COOK QUANTITIES: PER MEAL]' : ''}`)
     .join('\n');
 
+  const isCounted = (ing) => ing.quantity !== undefined;
+  let counted = false;
   const mealsDetailsText = mealsList
     .map((meal, idx) => {
       const activeIngs = meal.ingredients.filter(ing => !ing.disabled);
+      counted ||= activeIngs.some(isCounted);
       return `
 [MEAL ${idx + 1} WEIGHTS: ${meal.name} (WHOLE-DAY TOTALS per R2)]
 ${activeIngs.map(ing => `- ${ing.name}: ${weightLabel(ing)}${ingredientSuffix(ing)}`).join('\n')}
@@ -224,9 +231,14 @@ ${String(meal.prepMethod || '').trim() ? `- prep method: ${meal.prepMethod.trim(
       const mealId = ing.mealId || 'meal-chicken';
       return mealsList.some(m => m.id === mealId);
     });
+    counted ||= ingredients.some(isCounted);
     const itemsText = ingredients.map(ing => formatIngredientEntry(ing, mealsList)).join(', ');
     return `- ${names[day]}: ${itemsText}`;
   }).join('\n');
+
+  const countRule = counted ? `
+Fixed counts (pc) are whole-day totals. Include them in all nutrition calculations using the indicated serving sizes internally. Never print a gram weight for a counted ingredient. Override gram rounding and split units for these rows. In Part 1 use counts in BOTH weight columns with the suffix "pc" (e.g. 0.5 pc | 1 pc). In Part 2 print the number first, then the exact ingredient name and mode, e.g. "1 ingredient name (daily total)". Divide counts for per-meal amounts, retaining up to 6 decimal places.
+` : '';
 
   return `Act as a strict meal prep calculator and format generator. Using the configuration and nutritional reference below:
 1. Automatically calculate all calories using raw/uncooked nutritional values, round them to whole numbers, and solve for any \`[AUTO]\` ingredients.
@@ -252,7 +264,7 @@ ${mealsDetailsText}
 Every nutritional value comes from the reference table in DAY DATA (per 100g raw/uncooked; bracketed figure is kcal/g). If an ingredient is not listed there, use standard raw USDA FoodData Central values.
 
 R1. FIXED vs [AUTO]. Fixed weights are already decided — copy them exactly. Solve only \`[AUTO]\` weights.
-
+${countRule}
 R2. WHOLE-DAY WEIGHTS. Every configured weight is already a WHOLE-DAY total. Never multiply by meals per day. A per-meal weight is that whole-day weight divided by the meal's daily frequency.
 
 R3. OWNERSHIP. Each daily variable ingredient joins the meal named in its "(belongs to [Meal Name])" suffix, in both PART 1 and PART 2.

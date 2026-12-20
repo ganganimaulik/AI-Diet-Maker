@@ -60,6 +60,7 @@ export async function dbConnect() {
 export interface IIngredient {
   name: string;
   weight: string;
+  quantity?: string;
   isAuto: boolean;
   disabled?: boolean;
   personalOnly?: boolean;

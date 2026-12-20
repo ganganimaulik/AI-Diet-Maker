@@ -74,6 +74,7 @@ function computeConfigHash(config, day, library) {
       ingredients: (meal.ingredients || []).map((ing) => ({
         name: ing.name,
         weight: ing.weight,
+        quantity: ing.quantity,
         isAuto: ing.isAuto,
         disabled: ing.disabled,
         personalOnly: ing.personalOnly,
@@ -139,6 +140,7 @@ function normalizeIngredients(list) {
   return (list || []).map((ing) => ({
     name: ing.name,
     weight: ing.weight,
+    quantity: ing.quantity,
     isAuto: ing.isAuto,
     disabled: ing.disabled,
     personalOnly: ing.personalOnly,

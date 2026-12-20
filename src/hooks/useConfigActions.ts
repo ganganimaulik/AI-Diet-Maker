@@ -4,6 +4,22 @@ import { newConfigurationId, swappedConfigurations } from '@/lib/configurations'
 import { Dispatch, SetStateAction } from 'react';
 import { Config, Ingredient, Meal, withDisabledDays } from '@/lib/types';
 
+function editIngredient(ingredient: Ingredient, field: keyof Ingredient, value: any): Ingredient {
+  const item = { ...ingredient, [field]: value };
+  if (field === 'quantity') {
+    item.weight = '';
+    if (value === undefined) delete item.quantity;
+  }
+  if (field === 'weight' || field === 'isAuto') delete item.quantity;
+  if (field === 'isAuto' && value) item.weight = '';
+  if (field === 'weight' || field === 'quantity' || (field === 'isAuto' && !value)) {
+    item.isAuto = false;
+    item.minGrams = '';
+    item.maxGrams = '';
+  }
+  return item;
+}
+
 /**
  * All config-mutation handlers for the diet builder, extracted from page.tsx.
  * Pure state updates over setConfig; no fetches.
@@ -120,22 +136,7 @@ export function useConfigActions(
       const updated = (prev.meals || []).map(m => {
         if (m.id === mealId) {
           const updatedIngs = [...m.ingredients];
-          const item = { ...updatedIngs[idx] };
-
-          if (field === 'isAuto') {
-            item.isAuto = value;
-            if (value) item.weight = '';
-            if (!value) { item.maxGrams = ''; item.minGrams = ''; }
-          } else if (field === 'weight') {
-            item.weight = value;
-            if (value) { item.isAuto = false; item.maxGrams = ''; item.minGrams = ''; }
-          } else if (field === 'disabled') {
-            item.disabled = value;
-          } else {
-            (item as any)[field] = value;
-          }
-
-          updatedIngs[idx] = item;
+          updatedIngs[idx] = editIngredient(updatedIngs[idx], field, value);
           return { ...m, ingredients: updatedIngs };
         }
         return m;
@@ -189,20 +190,7 @@ export function useConfigActions(
   ) => {
     setConfig(prev => {
       const updated = [...(prev.dailyVariables[dayKey] || [])];
-      const item = { ...updated[index] };
-      if (field === 'isAuto') {
-        item.isAuto = value;
-        if (value) item.weight = '';
-        if (!value) { item.maxGrams = ''; item.minGrams = ''; }
-      } else if (field === 'weight') {
-        item.weight = value;
-        if (value) { item.isAuto = false; item.maxGrams = ''; item.minGrams = ''; }
-      } else if (field === 'disabled') {
-        item.disabled = value;
-      } else {
-        (item as any)[field] = value;
-      }
-      updated[index] = item;
+      updated[index] = editIngredient(updated[index], field, value);
       return {
         ...prev,
         dailyVariables: { ...prev.dailyVariables, [dayKey]: updated }

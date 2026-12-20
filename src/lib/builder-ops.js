@@ -33,7 +33,7 @@ const { configurationNames, dayKeys, isDayKey, newConfigurationId, swappedConfig
 /** Daily ingredients saved before they named their meal belong to this one. */
 const LEGACY_MEAL_ID = 'meal-chicken';
 
-const INGREDIENT_FIELDS = ['name', 'weight', 'isAuto', 'minGrams', 'maxGrams', 'disabled', 'personalOnly', 'split'];
+const INGREDIENT_FIELDS = ['name', 'weight', 'quantity', 'isAuto', 'minGrams', 'maxGrams', 'disabled', 'personalOnly', 'split'];
 
 /** Fields each action takes besides `action`. add_meal's `id` is filled in when drafting. */
 const ACTION_FIELDS = {
@@ -138,6 +138,7 @@ function describeAmount(ingredient) {
     if (max) return `AUTO, max ${max} g`;
     return 'AUTO';
   }
+  if (ingredient.quantity) return `${ingredient.quantity} pc`;
   return ingredient.weight ? `${ingredient.weight} g` : 'no amount';
 }
 
@@ -266,12 +267,22 @@ function applyIngredientFields(current, operation) {
     next.name = name;
   }
 
+  const quantity = readNumber(operation.quantity, 'quantity', { min: 0, max: MAX_GRAMS });
   const weight = readNumber(operation.weight, 'weight', { min: 0, max: MAX_GRAMS });
   const isAuto = readBoolean(operation.isAuto, 'isAuto');
   const minGrams = readNumber(operation.minGrams, 'minGrams', { min: 0, max: MAX_GRAMS });
   const maxGrams = readNumber(operation.maxGrams, 'maxGrams', { min: 0, max: MAX_GRAMS });
 
+  if (quantity !== undefined) {
+    if (!quantity || weight !== undefined || isAuto) throw new Error('Specify a positive quantity without weight or AUTO.');
+    next.quantity = String(quantity);
+    next.weight = '';
+    next.isAuto = false;
+    next.minGrams = '';
+    next.maxGrams = '';
+  }
   if (weight !== undefined && weight > 0) {
+    delete next.quantity;
     if (isAuto === true) throw new Error('Give either a fixed weight or isAuto: true, not both.');
     if ((minGrams || 0) > 0 || (maxGrams || 0) > 0) {
       throw new Error('minGrams and maxGrams only apply to AUTO ingredients; a fixed weight clears them.');
@@ -285,10 +296,11 @@ function applyIngredientFields(current, operation) {
   }
 
   if (isAuto === true) {
+    delete next.quantity;
     next.isAuto = true;
     next.weight = '';
-  } else if (isAuto === false && !(weight > 0) && (current.isAuto || !current.weight)) {
-    throw new Error('isAuto: false needs a fixed weight in grams as well.');
+  } else if (isAuto === false && !next.quantity && !next.weight) {
+    throw new Error('isAuto: false needs a fixed weight or quantity.');
   }
 
   if (minGrams !== undefined || maxGrams !== undefined) {
@@ -314,6 +326,7 @@ function applyIngredientFields(current, operation) {
 function canonicalIngredientFields(operation) {
   return {
     name: readText(operation.name, 'name', MAX_NAME_CHARS),
+    quantity: readNumber(operation.quantity, 'quantity', { min: 0, max: MAX_GRAMS }),
     weight: readNumber(operation.weight, 'weight', { min: 0, max: MAX_GRAMS }),
     isAuto: readBoolean(operation.isAuto, 'isAuto'),
     minGrams: readNumber(operation.minGrams, 'minGrams', { min: 0, max: MAX_GRAMS }),
@@ -501,7 +514,7 @@ function addIngredient(builder, operation) {
     ? { name, weight: '', isAuto: false, personalOnly: false, mealId: meal.id }
     : { name, weight: '', isAuto: false };
   const ingredient = applyIngredientFields(blank, operation);
-  if (!ingredient.isAuto && !ingredient.weight) throw new Error('A new ingredient needs a fixed weight or isAuto: true.');
+  if (!ingredient.isAuto && !ingredient.weight && !ingredient.quantity) throw new Error('A new ingredient needs a fixed weight, quantity or isAuto: true.');
   list.push(ingredient);
 
   return {

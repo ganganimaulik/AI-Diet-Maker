@@ -30,6 +30,7 @@ interface IngredientEditorRowProps {
  * order never changes between the two.
  */
 export default function IngredientEditorRow({ ingredient: ing, mealOptions, day, configurationName, hasLibraryEntry, onAddToLibrary, onField, onRemove }: IngredientEditorRowProps) {
+  const byCount = ing.quantity !== undefined;
   const isDailyVariant = !!mealOptions;
 
   // The prompt compiler only keeps daily variables owned by a live meal that
@@ -87,13 +88,28 @@ export default function IngredientEditorRow({ ingredient: ing, mealOptions, day,
             type="number"
             inputMode="decimal"
             className="form-input"
-            placeholder="Weight"
+            placeholder={byCount ? 'Qty' : 'Weight'}
+            min={byCount ? 0 : undefined}
+            step="any"
             disabled={ing.isAuto || ing.disabled}
-            value={ing.weight}
-            onChange={e => onField('weight', e.target.value)}
-            aria-label="Weight in grams"
+            value={ing.quantity ?? ing.weight}
+            onChange={e => onField(byCount ? 'quantity' : 'weight', e.target.value)}
+            onBlur={() => {
+              if (byCount && !(Number(ing.quantity) > 0)) onField('quantity', '1');
+            }}
+            aria-label={byCount ? 'Quantity' : 'Weight in grams'}
           />
-          <span className="ing-unit">g</span>
+          <select
+            className="ing-unit"
+            aria-label="Ingredient unit"
+            title="Measure in grams or by quantity"
+            disabled={ing.disabled}
+            value={byCount ? 'quantity' : 'grams'}
+            onChange={e => onField('quantity', e.target.value === 'quantity' ? '1' : undefined)}
+          >
+            <option value="grams">g</option>
+            <option value="quantity">Qty</option>
+          </select>
         </div>
 
         <div className="ing-flags">
@@ -109,7 +125,7 @@ export default function IngredientEditorRow({ ingredient: ing, mealOptions, day,
           <label className="auto-checkbox-container" style={{ opacity: ing.disabled ? 0.5 : 1 }} title="AUTO">
             <input
               type="checkbox"
-              disabled={ing.disabled}
+              disabled={ing.disabled || byCount}
               checked={ing.isAuto}
               onChange={e => onField('isAuto', e.target.checked)}
             />

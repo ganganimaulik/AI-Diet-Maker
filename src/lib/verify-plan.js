@@ -16,6 +16,7 @@
 const { compilePromptText, getDayVariantName, cookMealHeading, activeMealsForDay } = require('./compile-prompt.js');
 const {
   SODIUM_MG_PER_G_SALT,
+  gramsPerItem,
   SALT_ENTRY,
   entryNames,
   createLibraryLookup,
@@ -219,8 +220,10 @@ function parseMealTables(part1Lines) {
       });
       const row = {
         name,
-        perMealGrams: num(cells[1]),
-        dailyGrams: num(cells[2]),
+        perMealCount: /pcs?$/i.test(clean(cells[1])),
+        dailyCount: /pcs?$/i.test(clean(cells[2])),
+        perMealAmount: num(cells[1]),
+        dailyAmount: num(cells[2]),
         kcal: num(cells[3]),
         protein: macro(4).grams,
         proteinKcal: macro(4).kcal,
@@ -390,6 +393,7 @@ function normalizeIngredient(ing, source) {
   return {
     name: ing.name,
     weight: ing.weight,
+    quantity: ing.quantity,
     isAuto: !!ing.isAuto,
     minGrams: ing.minGrams,
     maxGrams: ing.maxGrams,
@@ -478,7 +482,9 @@ function computeFeasibility(config, day, library) {
           k: ref.k / 100
         });
       } else {
-        const grams = parseFloat(ing.weight) || 0;
+        const size = gramsPerItem(ing.name);
+        if (ing.quantity !== undefined && !size) return null;
+        const grams = ing.quantity !== undefined ? Number(ing.quantity) * size : parseFloat(ing.weight) || 0;
         fixedKcal += ref.isSalt ? 0 : grams * ref.kcalPerG;
         fixedNa += ref.isSalt ? grams * SODIUM_MG_PER_G_SALT : (grams * ref.na) / 100;
         fixedK += (grams * ref.k) / 100;
@@ -621,15 +627,18 @@ function verifyPlan(config, day, planText, library) {
     let thisMealFat = 0;
 
     for (const row of parsed.rows) {
-      const ref = lookup(row.name);
-      const dailyGrams = Number.isFinite(row.dailyGrams) ? row.dailyGrams : row.perMealGrams * perDay;
-      const printedPerMeal = Number.isFinite(row.perMealGrams) ? row.perMealGrams : dailyGrams / perDay;
+      const size = row.dailyCount ? gramsPerItem(row.name) : 1;
+      const ref = size && lookup(row.name);
+      const dailyGrams = (Number.isFinite(row.dailyAmount) ? row.dailyAmount : row.perMealAmount * perDay) * size;
+      const printedPerMeal = Number.isFinite(row.perMealAmount) ? row.perMealAmount * size : dailyGrams / perDay;
 
       if (!ref) {
         // Not in the reference table: the prompt lets the model fall back to
         // USDA values, so trust the row but say the totals are unverified.
         unpricedIngredients++;
-        sink.warn('reference', `"${row.name}" has no entry in the ingredient library, so its numbers could not be re-derived. Add it in the Diet Builder's Ingredient Library.`);
+        sink.warn('reference', !size
+          ? `"${row.name}" uses an estimated serving size. Its nutrition could not be verified.`
+          : `"${row.name}" has no entry in the ingredient library, so its numbers could not be re-derived. Add it in the Diet Builder's Ingredient Library.`);
         perMealKcal += row.kcal || 0;
         perMealProtein += row.protein || 0;
         perMealCarbs += row.carbs || 0;
@@ -645,7 +654,7 @@ function verifyPlan(config, day, planText, library) {
         continue;
       }
 
-      if (Number.isFinite(row.perMealGrams) && Number.isFinite(row.dailyGrams)
+      if (Number.isFinite(row.perMealAmount) && Number.isFinite(row.dailyAmount)
         && Math.abs(printedPerMeal * perDay - dailyGrams) > 0.5 * perDay + TOL.grams) {
         sink.error('weights', `"${parsed.name}" / ${row.name}: ${printedPerMeal}g per meal × ${perDay} = ${fmt(printedPerMeal * perDay)}g, but the daily total column says ${dailyGrams}g.`);
       }
@@ -836,8 +845,19 @@ function checkMealAgainstConfig(sink, expectedMeal, parsedMeal, lookup) {
       continue;
     }
     matched.add(row);
+    const counted = ing.quantity !== undefined;
+    if (row.perMealCount !== counted || row.dailyCount !== counted) {
+      sink.error('weights', `"${mealName}" / ${ing.name}: use ${counted ? 'counts (pc)' : 'grams'} in both amount columns.`);
+    }
+    if (counted) {
+      const count = Number(ing.quantity);
+      if (row.dailyAmount !== count || !(Math.abs(row.perMealAmount - count / perDay) < 0.000001)) {
+        sink.error('weights', `"${mealName}" / ${ing.name}: expected ${count} pc/day divided across ${perDay} meal(s).`);
+      }
+      continue;
+    }
 
-    const dailyGrams = Number.isFinite(row.dailyGrams) ? row.dailyGrams : row.perMealGrams * perDay;
+    const dailyGrams = Number.isFinite(row.dailyAmount) ? row.dailyAmount : row.perMealAmount * perDay;
     if (!ing.isAuto) {
       const configured = parseFloat(ing.weight);
       if (Number.isFinite(configured) && Math.abs(dailyGrams - configured) > TOL.grams) {
@@ -1019,12 +1039,13 @@ function checkCookPlan(sink, plan, expected, day, config) {
     const listed = [];
     for (const line of block.lines) {
       if (/^(liquids|prep method)/i.test(line)) continue;
+      const countLine = line.match(/^([\d.]+)\s+(.+?)\s*\((per meal|daily total)\)\s*$/i);
       const parsed = line.match(/^(.+?)\s+([\d.]+)\s*g\s*\((per meal|daily total)\)\s*$/i);
-      if (!parsed) continue;
+      if (!parsed && !countLine) continue;
 
-      const name = parsed[1].trim();
-      const grams = parseFloat(parsed[2]);
-      const mode = parsed[3].toLowerCase();
+      const name = (parsed ? parsed[1] : countLine[2]).trim();
+      const amount = Number(parsed ? parsed[2] : countLine[1]);
+      const mode = (parsed || countLine)[3].toLowerCase();
       listed.push(name.toLowerCase());
 
       if (isPerMeal !== (mode === 'per meal')) {
@@ -1035,9 +1056,12 @@ function checkCookPlan(sink, plan, expected, day, config) {
         sink.error('cook', `Part 2 "${block.name}": "${name}" does not appear in the Part 1 table for this meal.`);
         continue;
       }
-      const expectedGrams = isPerMeal ? row.perMealGrams : row.dailyGrams;
-      if (Number.isFinite(expectedGrams) && Math.abs(expectedGrams - grams) > TOL.grams) {
-        sink.error('cook', `Part 2 "${block.name}" / ${name}: ${grams}g, but Part 1 says ${expectedGrams}g.`);
+      const expectedAmount = isPerMeal ? row.perMealAmount : row.dailyAmount;
+      const unit = row.dailyCount ? ' pc' : 'g';
+      const byCount = !parsed;
+      if (byCount !== row.dailyCount || !Number.isFinite(amount)
+        || Math.abs(expectedAmount - amount) > (row.dailyCount ? 0.000001 : TOL.grams)) {
+        sink.error('cook', `Part 2 "${block.name}" / ${name}: expected ${expectedAmount}${unit} from Part 1.`);
       }
     }
 

@@ -15,6 +15,15 @@ const { Schema } = mongoose;
 // 1. Config Schema (Diet Maker Page settings)
 const IngredientSchema = new Schema({
   name: { type: String, required: true },
+  quantity: {
+    type: String,
+    validate: {
+      validator(value) {
+        return !this.isAuto && !this.weight && Number.isFinite(Number(value)) && Number(value) > 0;
+      },
+      message: 'Use a positive item count with weight blank and AUTO off.'
+    }
+  },
   weight: { type: String, default: '' },
   isAuto: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },

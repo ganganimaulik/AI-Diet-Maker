@@ -68,7 +68,7 @@ const USDA = 'USDA FoodData Central (SR Legacy)';
  *
  * @type {LibraryEntry[]}
  */
-const DEFAULT_INGREDIENT_LIBRARY = [
+const ORIGINAL_SEED = [
   { name: 'Water', aliases: ['water'], kcal: 0, protein: 0, carbs: 0, fat: 0, sodium: 0, potassium: 0 },
   {
     name: 'Whey Protein Isolate - myprotein matcha blueberry', aliases: [],
@@ -157,9 +157,24 @@ const LEGACY_FIGURES = {
  *
  * @type {LibraryEntry[]}
  */
-const LEGACY_REFERENCE_LIBRARY = DEFAULT_INGREDIENT_LIBRARY.map((entry) =>
+const LEGACY_REFERENCE_LIBRARY = ORIGINAL_SEED.map((entry) =>
   (LEGACY_FIGURES[entry.name] ? { ...entry, ...LEGACY_FIGURES[entry.name] } : entry)
 );
+
+const DEFAULT_INGREDIENT_LIBRARY = [
+  ...ORIGINAL_SEED,
+  { name: 'Onion', aliases: ['Onions'], kcal: 40, protein: 1.1, carbs: 9.34, fat: 0.1, sodium: 4, potassium: 146, note: `${USDA}: Onions, raw (11282).` },
+  { name: 'Lemon', aliases: ['Lemons'], kcal: 29, protein: 1.1, carbs: 9.32, fat: 0.3, sodium: 2, potassium: 138, note: `${USDA}: Lemons, raw, without peel (09150). Nutrition assumes one small fruit when counted.` }
+];
+
+// USDA SR common measures for the edible portion. Never treat a count as grams.
+function gramsPerItem(name) {
+  switch (normalizeName(name)) {
+    case 'lemon': case 'lemons': return 58;
+    case 'onion': case 'onions': return 110;
+    default: return null;
+  }
+}
 
 const NAME_MAX_LENGTH = 120;
 const NOTE_MAX_LENGTH = 600;
@@ -429,6 +444,7 @@ module.exports = {
   SALT_ENTRY,
   DEFAULT_INGREDIENT_LIBRARY,
   LEGACY_REFERENCE_LIBRARY,
+  gramsPerItem,
   normalizeName,
   baseName,
   entryNames,
