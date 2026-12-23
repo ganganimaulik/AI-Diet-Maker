@@ -37,7 +37,7 @@ const { configurationNames, dayKeys, activeMealsForDay, isMealActiveOnDay } = re
 // Bump this whenever the prompt template changes in a way that affects the
 // generated plan. It is mixed into the config hash so cached responses
 // produced by an older template are invalidated.
-const PROMPT_TEMPLATE_VERSION = 15;
+const PROMPT_TEMPLATE_VERSION = 16;
 
 /**
  * Safely read a key from a value that might be a plain object or a Mongoose Map.
@@ -272,7 +272,7 @@ R3. OWNERSHIP. Each daily variable ingredient joins the meal named in its "(belo
 R4. SOLVING \`[AUTO]\` WEIGHTS.
    a. Remaining budget = Daily Calorie Target − calories of all fixed weights in the day.
    b. Convert budget into grams for \`[AUTO]\` ingredients using their exact kcal/g (non-negative, sum to budget).
-   c. Bounds are hard: \`[AUTO, min Xg]\` may never solve below X; \`[AUTO, max Yg]\` may never solve above Y. If a bound is reached, pin it and redistribute across remaining \`[AUTO]\` ingredients.
+   c. The daily calorie target is a hard ceiling. Aim for the target or up to 2 kcal below it. AUTO min/max grams are preferences. First redistribute within those bounds. If the minimums cost too many calories, go below them. If the maximums leave too many calories unused, exceed them only as needed to approach the target from below. Keep weights non-negative and fixed amounts unchanged. Never exceed the calorie ceiling to satisfy a bound or the Na:K band.
    d. When multiple \`[AUTO]\` ingredients exist, allocate to steer the whole-day Na:K ratio (R6) into the ideal band.
    e. Reachability. Compute the whole-day ratio at both extremes ONCE, and do not re-derive or re-check them afterwards:
       - LOWEST reachable ratio: spend the budget on the most potassium-dense \`[AUTO]\` ingredients (highest mg K per kcal) that the bounds allow.
@@ -285,10 +285,10 @@ R4. SOLVING \`[AUTO]\` WEIGHTS.
 
 R5. ROUNDING PROTOCOL:
    a. Solve at full precision, then round every ingredient weight to a whole number of grams.
-   b. Nominate one \`[AUTO]\` ingredient with headroom as the residual absorber and shift it by whole grams so the recomputed daily calories sit within 2 kcal of the target.
+   b. Recompute the exact daily kcal from the final whole grams before rounding calories. If over target even by a fraction, reduce AUTO grams, including below a minimum if necessary. Adjust one or more AUTO weights in whole grams to get as close as possible from below. If fixed items alone exceed the ceiling, set AUTO grams to zero and report the true total.
    c. Recompute every printed calorie, macro, and mineral figure from those FINAL rounded weights. Print calories as whole numbers and macro grams to one decimal. Round half away from zero (2.5 to 3, 0.05 to 0.1); never use banker's rounding.
    d. A "Total" row is the arithmetic sum of the rows printed directly above it. A figure in the Daily Totals block is computed from the exact final weights, NOT by summing rounded meal totals. The two may disagree in the last decimal; that is expected and correct, so do not adjust either to match the other.
-   e. TOLERANCES. Printed figures are checked with slack: 1 kcal per ingredient row, 1.5 kcal per meal total, 2 kcal per day, 0.1g per macro row, 0.5g per daily macro, 2mg per mineral, 0.006 on the ratio. Any self-consistent rounding convention passes. Do not deliberate over rounding modes, tie-breaks or .5 cases — apply (c) and move on.
+   e. TOLERANCES. Printed figures are checked with slack: 1 kcal per ingredient row, 1.5 kcal per meal total, 2 kcal for daily reporting (zero slack above the calorie ceiling), 0.1g per macro row, 0.5g per daily macro, 2mg per mineral, 0.006 on the ratio. Any self-consistent rounding convention passes. Do not deliberate over rounding modes, tie-breaks or .5 cases — apply (c) and move on.
 
 R6. SODIUM & POTASSIUM (whole day).
    - ALL salt in the day counts at the reference table's sodium-per-gram (salt in marinade, subji, cooking water, etc. with zero discard discount).
@@ -383,7 +383,7 @@ prep method: airfryer 200c, 10min
 
 FINAL SELF-CHECK (silent in reasoning) — check these five points once, then emit. Do NOT re-derive the plan a second time:
 - Every "Total" row equals the sum of the rows printed above it.
-- Daily macro grams carry one decimal, and day calories sit within 2 kcal of target.
+- Daily macro grams carry one decimal, and both unrounded and printed daily calories are at or below target, ideally within 2 kcal.
 - The Ideal / Below Ideal / Above Ideal verdict matches the UNROUNDED ratio, and the chosen [AUTO] mix is as close to the band as R4e allows.
 - No unconfigured ingredients added, none omitted, every name spelled exactly as configured.
 - Part 2 omits personal-only items, opens every meal with its listed heading line, and follows per-meal vs daily-total modes accurately.

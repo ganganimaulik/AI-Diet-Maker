@@ -287,7 +287,7 @@ A deterministic checker re-derived every weight, calorie, macro and mineral figu
 
 ${lines}
 
-Produce the complete ${day} plan again from scratch, in exactly the format specified above, with every one of these problems fixed. Recompute the numbers rather than editing the previous answer's figures, and make sure each printed total is the sum of the rows you actually printed. Every figure you print must be the one the reference table gives for the weight you chose — never a figure picked to make a total or a ratio look right.${unreachable}
+Produce the complete ${day} plan again from scratch, in exactly the format specified above, fixing all errors. AUTO min/max warnings are acceptable. Never increase calories above the daily target to clear a warning. Recompute the numbers rather than editing the previous answer's figures, and make sure each printed total is the sum of the rows you actually printed. Every figure you print must be the one the reference table gives for the weight you chose — never a figure picked to make a total or a ratio look right.${unreachable}
 
 Do not mention this feedback, the previous attempt, or the checker anywhere in your answer.`;
 }

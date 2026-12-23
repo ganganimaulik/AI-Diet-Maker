@@ -72,3 +72,34 @@ Salad: 2 Meals Per Day
   config.meals[0].cookQuantityMode = 'per-meal';
   assert.deepEqual(issues(plan.replace('1 Lemon (daily total)', '0.5 Lemon (per meal)')), []);
 });
+
+test('AUTO bounds are advisory but both exact and stated calories are capped', () => {
+  const config = fixture();
+  const lemon = { name: 'Lemon', isAuto: true, minGrams: '60' };
+  config.meals[0].ingredients = [lemon];
+  const verify = (grams, total = 17) => verifyPlan(config, 'MONDAY', `1. Salad (2 Meals Per Day)
+| Ingredient | Weight Per Meal | Daily Total | Calories | Protein | Carbs | Fat |
+|---|---|---|---|---|---|---|
+| Lemon | ${grams / 2}g | ${grams}g | 8 | 0.3g (1 kcal) | 2.7g (11 kcal) | 0.1g (1 kcal) |
+| Total | | | 8 | 0.3g (1 kcal) | 2.7g (11 kcal) | 0.1g (1 kcal) |
+Final Aggregated Total Daily Calories: ${total} kcal
+---
+### Plan: Salad
+Salad: 2 Meals Per Day
+Lemon ${grams}g (daily total)`, library);
+
+  for (const bound of ['minimum', 'maximum']) {
+    const result = verify(58);
+    assert.equal(result.ok, true, JSON.stringify(result.issues));
+    assert.ok(result.issues.some(i => i.severity === 'warning' && i.message.includes(bound)));
+    lemon.minGrams = '';
+    lemon.maxGrams = '55';
+  }
+  // 59g gives 17.11 kcal even though the displayed total rounds to 17.
+  for (const result of [verify(59), verify(58, 18)]) {
+    assert.equal(result.ok, false);
+    assert.ok(result.issues.some(i => i.severity === 'error' && i.category === 'calories' && i.message.includes('above')));
+  }
+  config.global.dailyCalorieTarget = 20;
+  assert.equal(verify(58).ok, false);
+});

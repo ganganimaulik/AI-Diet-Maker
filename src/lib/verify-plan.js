@@ -869,10 +869,10 @@ function checkMealAgainstConfig(sink, expectedMeal, parsedMeal, lookup) {
     const min = ing.minGrams ? parseFloat(ing.minGrams) : null;
     const max = ing.maxGrams ? parseFloat(ing.maxGrams) : null;
     if (min !== null && dailyGrams < min - TOL.grams) {
-      sink.error('weights', `"${mealName}" / ${ing.name}: AUTO solved to ${dailyGrams}g, below the configured minimum of ${min}g.`);
+      sink.warn('weights', `"${mealName}" / ${ing.name}: AUTO solved to ${dailyGrams}g, below the configured minimum of ${min}g.`);
     }
     if (max !== null && dailyGrams > max + TOL.grams) {
-      sink.error('weights', `"${mealName}" / ${ing.name}: AUTO solved to ${dailyGrams}g, above the configured maximum of ${max}g.`);
+      sink.warn('weights', `"${mealName}" / ${ing.name}: AUTO solved to ${dailyGrams}g, above the configured maximum of ${max}g.`);
     }
   }
 
@@ -964,7 +964,13 @@ function checkDailyTotals(sink, stated, computed) {
     }
   }
 
-  if (computed.target > 0 && Math.abs(computed.dayKcal - computed.target) > TOL.kcalDay) {
+  // Ignore floating-point noise only. Reporting tolerances never raise the ceiling.
+  if (computed.target > 0 && computed.dayKcal > computed.target + 1e-9) {
+    sink.error('calories', `The plan's weights total ${fmt(computed.dayKcal, 4)} kcal, above the ${computed.target} kcal limit.`);
+  } else if (computed.target > 0 && stated.calories > computed.target) {
+    sink.error('calories', `The plan reports ${stated.calories} kcal, above the ${computed.target} kcal limit.`);
+  }
+  if (computed.target > 0 && computed.target - computed.dayKcal > TOL.kcalDay) {
     sink[severity]('calories', `The plan's own weights total ${fmt(computed.dayKcal)} kcal against a ${computed.target} kcal target (off by ${fmt(computed.dayKcal - computed.target)}).`);
   }
   if (Number.isFinite(stated.calories) && Math.abs(stated.calories - computed.dayKcal) > TOL.kcalDay) {
