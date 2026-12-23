@@ -109,6 +109,7 @@ const ConfigSchema = new Schema({
   },
   meals: [MealSchema],
   customSplits: [CustomSplitSchema],
+  deletedWeekdays: { type: [String], default: [] },
   dayNames: { type: Map, of: String, default: {} },
   dailyVariables: {
     type: Map,

@@ -22,16 +22,19 @@ export function useBuilderHistory(
   const [history] = useState(createBuilderHistory);
   const { canUndo, canRedo } = useSyncExternalStore(history.subscribe, history.getStatus, getServerStatus);
 
-  const { global: globalTargets, meals, dayNames, dailyVariables } = config;
+  const { global: globalTargets, meals, dayNames, deletedWeekdays, dailyVariables } = config;
   useEffect(() => {
-    history.record({ global: globalTargets, meals, dayNames, dailyVariables });
-  }, [history, globalTargets, meals, dayNames, dailyVariables]);
+    history.record({ global: globalTargets, meals, dayNames, deletedWeekdays, dailyVariables });
+  }, [history, globalTargets, meals, dayNames, deletedWeekdays, dailyVariables]);
 
   const apply = (step: HistoryStep | null) => {
     if (!step) return;
+    const keys = dayKeys(step.snapshot);
     setConfig(prev => ({
-      ...prev, ...step.snapshot, dayNames: step.snapshot.dayNames || {},
-      selectedGenerationDay: dayKeys(step.snapshot).includes(prev.selectedGenerationDay) ? prev.selectedGenerationDay : 'MONDAY'
+      ...prev, ...step.snapshot,
+      deletedWeekdays: step.snapshot.deletedWeekdays || [],
+      dayNames: step.snapshot.dayNames || {},
+      selectedGenerationDay: keys.includes(prev.selectedGenerationDay) ? prev.selectedGenerationDay : keys[0]
     }));
     if (step.location) showChange(step.location);
   };

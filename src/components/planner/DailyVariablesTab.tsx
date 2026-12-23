@@ -78,7 +78,22 @@ export default function DailyVariablesTab({ names, config, activeDay, setActiveD
       </div>
 
       <div className="form-group">
-        <label className="form-label" htmlFor="configuration-name">Configuration name</label>
+        <div className="builder-subheading">
+          <label className="form-label" htmlFor="configuration-name" style={{ margin: 0 }}>Configuration name</label>
+          {Object.keys(names).length > 1 && (
+            <button
+              type="button"
+              className="btn-remove btn-remove--text"
+              onClick={() => {
+                if (window.confirm(`Delete “${names[activeDay]}”?\n\nAfter saving, any WhatsApp deliveries using it will stop until you choose another diet.`)) {
+                  actions.deleteConfiguration(activeDay);
+                }
+              }}
+            >
+              Delete configuration
+            </button>
+          )}
+        </div>
         <input
           ref={nameInput}
           id="configuration-name"

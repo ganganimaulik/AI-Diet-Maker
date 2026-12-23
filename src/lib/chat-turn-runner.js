@@ -160,7 +160,7 @@ async function runChatTurn(turn, { ChatTurn, ChatThread, Config }, shutdown) {
     if (!config) throw new Error('No configuration saved yet. Open Settings first.');
 
     const drafts = createProposalDrafts(
-      builder ? builder.snapshot : { global: config.global, meals: config.meals, dayNames: config.dayNames, dailyVariables: config.dailyVariables },
+      builder ? builder.snapshot : { global: config.global, meals: config.meals, dayNames: config.dayNames, deletedWeekdays: config.deletedWeekdays, dailyVariables: config.dailyVariables },
       { onDraft: (proposal) => answer.addDraft(proposal, progress.text.trim()) }
     );
     const argsByCall = new Map();

@@ -1,6 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { newConfigurationId, swappedConfigurations } from '@/lib/configurations';
+import { newConfigurationId, swappedConfigurations, withoutConfiguration } from '@/lib/configurations';
 import { Dispatch, SetStateAction } from 'react';
 import { Config, Ingredient, Meal, withDisabledDays } from '@/lib/types';
 
@@ -244,6 +244,7 @@ export function useConfigActions(
     updateIngredient,
     removeIngredient,
     addConfiguration,
+    deleteConfiguration: (key: string) => setConfig(prev => withoutConfiguration(prev, key)),
     renameConfiguration,
     swapDayVariables
   };

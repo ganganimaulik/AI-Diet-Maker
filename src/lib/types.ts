@@ -126,6 +126,7 @@ export interface Config {
     chickenPrepMethod: string;
   };
   customSplits?: CustomSplit[];
+  deletedWeekdays?: string[];
   dayNames?: Record<string, string>;
   dailyVariables: {
     [key: string]: Ingredient[];
@@ -760,7 +761,7 @@ export const normalizeConfig = (loaded: any): Config => {
   }
 
   if (!dayKeys(normalized).includes(normalized.selectedGenerationDay)) {
-    normalized.selectedGenerationDay = 'MONDAY';
+    normalized.selectedGenerationDay = dayKeys(normalized)[0];
   }
   normalized.customSplits = [];
   normalized.dailySplits = {};

@@ -23,7 +23,7 @@
  *
  * Keep this file as plain JS so it matches the other shared lib modules.
  *
- * @typedef {Pick<import('./types').Config, 'global' | 'meals' | 'dailyVariables' | 'dayNames'>} Builder
+ * @typedef {Pick<import('./types').Config, 'global' | 'meals' | 'dailyVariables' | 'dayNames' | 'deletedWeekdays'>} Builder
  * @typedef {import('./types').BuilderOperation} BuilderOperation
  * @typedef {import('./types').BuilderChange} BuilderChange
  */
@@ -718,6 +718,7 @@ function applyBuilderOperations(builder, operations) {
     global: builder.global || {},
     meals: builder.meals || [],
     dayNames: builder.dayNames,
+    deletedWeekdays: builder.deletedWeekdays,
     dailyVariables: builder.dailyVariables || {}
   }));
   // References to new days are local to this draft. Persist only resolved IDs.
@@ -771,6 +772,7 @@ function isBuilderSnapshot(value) {
     && !!value.global && typeof value.global === 'object'
     && Array.isArray(value.meals)
     && value.meals.every((meal) => meal && typeof meal.id === 'string' && isIngredientList(meal.ingredients))
+    && (value.deletedWeekdays === undefined || Array.isArray(value.deletedWeekdays))
     && !!value.dailyVariables && typeof value.dailyVariables === 'object' && !Array.isArray(value.dailyVariables)
     && Object.values(value.dailyVariables).every(isIngredientList);
 }

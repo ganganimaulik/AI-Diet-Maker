@@ -6,7 +6,7 @@ function validateEntry(entry, keys, day) {
       Object.keys(entry).some(key => key !== 'dietId' && key !== 'calories')) {
     throw new Error(`Invalid schedule for ${day}.`);
   }
-  if (entry.dietId !== undefined && !keys.includes(entry.dietId)) {
+  if (!keys.includes(entry.dietId === undefined ? day : entry.dietId)) {
     throw new Error(`Choose an available saved diet for ${day}.`);
   }
   if (entry.calories !== undefined && (!Number.isSafeInteger(entry.calories) || entry.calories <= 0)) {
@@ -17,9 +17,9 @@ function validateEntry(entry, keys, day) {
 function validateWeeklyPlan(plan, config) {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('Invalid weekly plan.');
   const keys = dayKeys(config);
-  for (const [day, entry] of Object.entries(plan)) {
-    if (!WEEKDAYS.includes(day)) throw new Error('Invalid weekday.');
-    validateEntry(entry, keys, day);
+  if (Object.keys(plan).some(day => !WEEKDAYS.includes(day))) throw new Error('Invalid weekday.');
+  for (const day of WEEKDAYS) {
+    validateEntry(Object.hasOwn(plan, day) ? plan[day] : {}, keys, day);
   }
 }
 

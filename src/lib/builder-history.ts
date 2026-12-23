@@ -4,7 +4,7 @@ import { Config } from '@/lib/types';
 import { dayKeys } from './configurations';
 
 /** The part of the config the Diet Builder edits — all an undo ever restores. */
-export type BuilderSnapshot = Pick<Config, 'global' | 'meals' | 'dailyVariables' | 'dayNames'>;
+export type BuilderSnapshot = Pick<Config, 'global' | 'meals' | 'dailyVariables' | 'dayNames' | 'deletedWeekdays'>;
 
 /**
  * The builder tab (and day, for daily variables) that shows a step's change.
@@ -45,6 +45,7 @@ export const toBuilderSnapshot = (config: Config): BuilderSnapshot => ({
   global: config.global,
   meals: config.meals,
   dayNames: config.dayNames,
+  deletedWeekdays: config.deletedWeekdays,
   dailyVariables: config.dailyVariables
 });
 
@@ -89,6 +90,11 @@ const editedOwner = (from: BuilderSnapshot, to: BuilderSnapshot): string | null 
 
 /** The tab that shows how `to` differs from `from`, or null for a pure reorder. */
 const locateChange = (from: BuilderSnapshot, to: BuilderSnapshot): BuilderLocation | null => {
+  const beforeKeys = dayKeys(from);
+  const afterKeys = dayKeys(to);
+  if (beforeKeys.length !== afterKeys.length) {
+    return { tab: 'daily', day: afterKeys.find(key => !beforeKeys.includes(key)) };
+  }
   const mealsBefore = new Map(from.meals.map(m => [m.id, canonicalJson(m)] as const));
   // A meal that changed or came back opens on its own tab...
   const meal = to.meals.find(m => mealsBefore.get(m.id) !== canonicalJson(m));
@@ -119,6 +125,7 @@ const isSnapshot = (value: unknown): value is BuilderSnapshot => {
   return !!snapshot?.global && typeof snapshot.global === 'object'
     && Array.isArray(snapshot.meals)
     && snapshot.meals.every(m => typeof m?.id === 'string' && isIngredientList(m.ingredients))
+    && (!snapshot.deletedWeekdays || Array.isArray(snapshot.deletedWeekdays))
     && !!snapshot.dailyVariables && typeof snapshot.dailyVariables === 'object'
     && Object.values(snapshot.dailyVariables).every(isIngredientList);
 };

@@ -9,7 +9,33 @@ function isDayKey(key) {
 function dayKeys(config) {
   const vars = config?.dailyVariables;
   const keys = vars instanceof Map ? [...vars.keys()] : Object.keys(vars || {});
-  return [...new Set([...WEEKDAYS, ...keys.filter(isDayKey)])];
+  // Older saves can omit empty weekdays, so only explicit deletions remove them.
+  const deleted = new Set(config?.deletedWeekdays || []);
+  return [...new Set([...WEEKDAYS, ...keys.filter(isDayKey)])].filter(key => !deleted.has(key));
+}
+
+/** @param {import('./types').Config} config */
+function withoutConfiguration(config, key) {
+  const keys = dayKeys(config);
+  if (keys.length <= 1 || !keys.includes(key)) return config;
+  const dailyVariables = { ...config.dailyVariables };
+  const dayNames = { ...config.dayNames };
+  delete dailyVariables[key];
+  delete dayNames[key];
+  const meals = config.meals.map(meal => {
+    if (!meal.disabledDays?.includes(key)) return meal;
+    const remaining = meal.disabledDays.filter(day => day !== key);
+    const next = { ...meal };
+    if (remaining.length) next.disabledDays = remaining;
+    else delete next.disabledDays;
+    return next;
+  });
+  return {
+    ...config, dailyVariables, dayNames, meals,
+    deletedWeekdays: WEEKDAYS.includes(key) ? [...(config.deletedWeekdays || []), key] : config.deletedWeekdays,
+    selectedGenerationDay: config.selectedGenerationDay === key
+      ? keys.find(day => day !== key) : config.selectedGenerationDay
+  };
 }
 
 function read(map, key) {
@@ -82,4 +108,4 @@ function swappedConfigurations(builder, a, b) {
   };
 }
 
-module.exports = { newConfigurationId, swappedConfigurations, WEEKDAYS, isDayKey, dayKeys, automaticName, configurationNames, labelPlan, activeMealsForDay, isMealActiveOnDay };
+module.exports = { withoutConfiguration, newConfigurationId, swappedConfigurations, WEEKDAYS, isDayKey, dayKeys, automaticName, configurationNames, labelPlan, activeMealsForDay, isMealActiveOnDay };

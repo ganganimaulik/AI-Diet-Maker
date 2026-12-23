@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Config } = require('../src/lib/models');
-const { dayKeys, configurationNames, labelPlan } = require('../src/lib/configurations');
+const { withoutConfiguration, dayKeys, configurationNames, labelPlan } = require('../src/lib/configurations');
 const { computeConfigHash } = require('../src/lib/compute-config-hash');
 const { compilePromptText } = require('../src/lib/compile-prompt');
 const { parsePlan } = require('../src/lib/verify-plan');
@@ -292,4 +292,39 @@ test('WhatsApp uses the local target weekday at the afternoon cutoff and across 
   assert.deepEqual(india('2026-12-20T08:29Z'), { day: 'SUNDAY', isTomorrow: false });
   assert.deepEqual(india('2026-12-20T08:30Z'), { day: 'MONDAY', isTomorrow: true });
   assert.equal(deliveryDay(new Date('2026-03-08T04:30Z'), 'America/New_York').day, 'SUNDAY');
+});
+
+test('deleting the second matching configuration survives a database round trip', async () => {
+  const original = fixture();
+  original.selectedGenerationDay = 'TUESDAY';
+  original.meals.push({ id: 'side', name: 'Side', ingredients: [], disabledDays: ['TUESDAY', 'FRIDAY'] });
+  assert.equal(configurationNames(original).TUESDAY, 'Rice (2)');
+  const edited = withoutConfiguration(original, 'TUESDAY');
+  const doc = new Config(edited);
+  await doc.validate();
+  const saved = doc.toJSON();
+  assert.equal(dayKeys(saved).length, 6);
+  assert.equal(configurationNames(saved).MONDAY, 'Rice');
+  assert.equal(saved.selectedGenerationDay, 'MONDAY');
+  assert.equal(saved.dailyVariables.TUESDAY, undefined);
+  assert.deepEqual(saved.meals[1].disabledDays, ['FRIDAY']);
+  assert.equal(configurationNames(original).TUESDAY, 'Rice (2)');
+  assert.throws(() => scheduledDiet(doc, {}, 'TUESDAY'), /TUESDAY/);
+  assert.throws(() => validateWeeklyPlan({}, saved), /TUESDAY/);
+  validateWeeklyPlan({ TUESDAY: { dietId: 'MONDAY' } }, saved);
+});
+
+test('added configurations can be removed and the last remaining one is protected', () => {
+  const original = fixture();
+  original.dailyVariables[extra] = [];
+  original.dayNames = { [extra]: 'Extra' };
+  original.selectedGenerationDay = extra;
+  const edited = withoutConfiguration(original, extra);
+  assert.deepEqual(edited.dayNames, {});
+  assert.equal(edited.selectedGenerationDay, 'MONDAY');
+  assert.ok(!dayKeys(edited).includes(extra));
+  const last = dayKeys(edited).slice(0, -1).reduce(withoutConfiguration, edited);
+  assert.deepEqual(dayKeys(last), ['SUNDAY']);
+  assert.equal(last.selectedGenerationDay, 'SUNDAY');
+  assert.equal(withoutConfiguration(last, 'SUNDAY'), last);
 });

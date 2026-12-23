@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { fetchSavedConfig } from '@/lib/config-load';
 import { compilePromptText } from '@/lib/compile-prompt';
-import { configurationNames, isDayKey, labelPlan } from '@/lib/configurations';
+import { configurationNames, dayKeys, isDayKey, labelPlan } from '@/lib/configurations';
 import { Config, DayOutput, DayProgress, GenerationJob, VerificationAttempt, VerificationIssue, DEFAULT_CONFIG, normalizeConfig, stableStringify } from '@/lib/types';
 import { useConfigActions } from '@/hooks/useConfigActions';
 import { useWhatsApp } from '@/hooks/useWhatsApp';
@@ -530,8 +530,7 @@ export default function Home() {
   const presentGenerationJob = (job: GenerationJob) => {
     if (presentedJobIdsRef.current.has(job.jobId)) return;
     presentedJobIdsRef.current.add(job.jobId);
-    selectedDayRef.current = job.day;
-    setConfig(prev => prev.selectedGenerationDay === job.day
+    setConfig(prev => prev.selectedGenerationDay === job.day || !dayKeys(prev).includes(job.day)
       ? prev
       : { ...prev, selectedGenerationDay: job.day });
     setCurrentView('planner');

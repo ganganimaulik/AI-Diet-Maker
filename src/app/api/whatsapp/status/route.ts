@@ -99,7 +99,7 @@ export async function POST(req: Request) {
     await dbConnect();
 
     if (weeklyPlan !== undefined) {
-      const config = await Config.findOne().select('dailyVariables').lean();
+      const config = await Config.findOne().select('dailyVariables deletedWeekdays').lean();
       try {
         validateWeeklyPlan(weeklyPlan, config);
       } catch (error) {
