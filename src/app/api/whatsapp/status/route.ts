@@ -12,7 +12,7 @@ export async function GET() {
 
     await dbConnect();
 
-    let state = await WhatsAppState.findOne();
+    let state = await WhatsAppState.findOne().select('+pairing');
     if (!state) {
       state = await WhatsAppState.create({
         status: 'disconnected',
@@ -68,7 +68,20 @@ export async function GET() {
       workerStatus = isAbort ? 'TIMEOUT' : 'UNREACHABLE';
     }
 
-    return NextResponse.json({ state, scheduler, workerStatus, workerDetails });
+    const { status, qr, connectedPhone, connectedName, pairing } = state;
+    const active = status === 'qr_code' && pairing && !pairing.failed && pairing.expiresAt > new Date();
+    return NextResponse.json({
+      state: {
+        status, qr: active ? '' : qr, connectedPhone, connectedName,
+        pairing: status === 'qr_code' && pairing ? {
+          requestId: pairing.requestId,
+          expiresAt: pairing.expiresAt,
+          code: active ? pairing.code : undefined,
+          failed: !active
+        } : undefined
+      },
+      scheduler, workerStatus, workerDetails
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error('Error fetching WhatsApp status:', error);
     return NextResponse.json(

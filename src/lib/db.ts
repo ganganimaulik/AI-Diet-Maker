@@ -143,6 +143,13 @@ export interface IConfig {
 export interface IWhatsAppState {
   status: 'disconnected' | 'connecting' | 'qr_code' | 'ready';
   qr: string; // Base64 data URL
+  pairing?: {
+    requestId: string;
+    phone?: string;
+    code?: string;
+    expiresAt: Date;
+    failed?: boolean;
+  };
   connectedPhone: string;
   connectedName: string;
   /** Set by the dashboard's reset button until the worker has deleted the session. */

@@ -1,4 +1,5 @@
 const { Client, RemoteAuth } = require('whatsapp-web.js');
+const { createPairingPoll } = require('./src/lib/whatsapp-pairing.js');
 const mongoose = require('mongoose');
 const qrcode = require('qrcode');
 const fs = require('fs');
@@ -336,7 +337,7 @@ async function checkForResetRequest() {
     await clearResetRequest(requestedAt);
     await WhatsAppState.findOneAndUpdate(
       {},
-      { $set: { status: 'disconnected', qr: '', connectedPhone: '', connectedName: '', authFailureCount: 0 } },
+      { $set: { status: 'disconnected', pairing: null, qr: '', connectedPhone: '', connectedName: '', authFailureCount: 0 } },
       { upsert: true }
     );
   } catch (err) {
@@ -379,7 +380,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   // Reset connection state on startup
   await WhatsAppState.findOneAndUpdate(
     {},
-    { status: 'disconnected', qr: '', connectedPhone: '', connectedName: '' },
+    { status: 'disconnected', pairing: null, qr: '', connectedPhone: '', connectedName: '' },
     { upsert: true }
   );
 
@@ -493,21 +494,40 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   // -------------------------------------------------------------
   // WHATSAPP EVENT HANDLERS
   // -------------------------------------------------------------
+  let waitingForLink = false;
+  const canPair = () => waitingForLink && !isShuttingDown && !isClientReady;
+  setInterval(createPairingPoll(WhatsAppState, client, canPair), 2000);
+
   client.on('qr', async (qr) => {
+    if (isClientReady || isShuttingDown) return;
+    waitingForLink = true;
     console.log('WhatsApp QR Code generated.');
     try {
       const dataUrl = await qrcode.toDataURL(qr);
-      await WhatsAppState.findOneAndUpdate(
-        {},
-        { status: 'qr_code', qr: dataUrl, connectedPhone: '', connectedName: '' },
-        { upsert: true }
+      if (!canPair()) return;
+      await WhatsAppState.updateOne(
+        { resetRequestedAt: null, status: { $ne: 'ready' }, $or: [{ pairing: null }, { 'pairing.failed': true }] },
+        { status: 'qr_code', qr: dataUrl, connectedPhone: '', connectedName: '' }
       );
     } catch (err) {
       console.error('Failed to generate QR data URL:', err);
     }
   });
 
+  client.on('authenticated', async () => {
+    waitingForLink = false;
+    try {
+      await WhatsAppState.updateOne(
+        { status: 'qr_code', resetRequestedAt: null },
+        { status: 'connecting', qr: '', pairing: null }
+      );
+    } catch {
+      console.warn('Could not update WhatsApp authentication status.');
+    }
+  });
+
   client.on('ready', async () => {
+    waitingForLink = false;
     if (isClientReady) {
       console.log('WhatsApp Client is READY (already processed, skipping duplicate event).');
       return;
@@ -519,7 +539,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
     
     await WhatsAppState.findOneAndUpdate(
       {},
-      { status: 'ready', qr: '', connectedPhone: phone, connectedName: name, authFailureCount: 0 },
+      { status: 'ready', pairing: null, qr: '', connectedPhone: phone, connectedName: name, authFailureCount: 0 },
       { upsert: true }
     );
 
@@ -550,6 +570,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   });
 
   client.on('disconnected', async (reason) => {
+    waitingForLink = false;
     console.log('WhatsApp Client disconnected. Reason:', reason);
     isClientReady = false;
 
@@ -574,7 +595,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
 
     await WhatsAppState.findOneAndUpdate(
       {},
-      { status: 'disconnected', qr: '', connectedPhone: '', connectedName: '' },
+      { status: 'disconnected', pairing: null, qr: '', connectedPhone: '', connectedName: '' },
       { upsert: true }
     );
 
@@ -588,13 +609,14 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
   });
 
   client.on('auth_failure', async (msg) => {
+    waitingForLink = false;
     console.error('WhatsApp Authentication Failure:', msg);
 
     await handleInvalidSessionSignal('Authentication failure');
 
     await WhatsAppState.findOneAndUpdate(
       {},
-      { status: 'disconnected', qr: '', connectedPhone: '', connectedName: '' },
+      { status: 'disconnected', pairing: null, qr: '', connectedPhone: '', connectedName: '' },
       { upsert: true }
     );
     console.log('Exiting worker process to restart...');
@@ -625,7 +647,7 @@ mongoose.connect(MONGODB_URI, { bufferCommands: false }).then(async () => {
         try {
           await WhatsAppState.findOneAndUpdate(
             {},
-            { status: 'disconnected', qr: '', connectedPhone: '', connectedName: '' },
+            { status: 'disconnected', pairing: null, qr: '', connectedPhone: '', connectedName: '' },
             { upsert: true }
           );
         } catch (_) {}
@@ -2032,7 +2054,7 @@ async function handleShutdown(signal) {
     if (mongoose.connection.readyState !== 0) {
       await WhatsAppState.findOneAndUpdate(
         {},
-        { status: 'disconnected', qr: '' }
+        { status: 'disconnected', pairing: null, qr: '' }
       );
     }
   } catch (err) {

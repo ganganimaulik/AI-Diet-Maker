@@ -14,7 +14,7 @@ interface AppHeaderProps {
 const WHATSAPP_LABEL: Record<string, string> = {
   ready: 'WhatsApp Ready',
   connecting: 'WhatsApp Connecting',
-  qr_code: 'WhatsApp Scan QR',
+  qr_code: 'Link WhatsApp',
   disconnected: 'WhatsApp Offline'
 };
 

@@ -128,6 +128,16 @@ const ConfigSchema = new Schema({
 const WhatsAppStateSchema = new Schema({
   status: { type: String, enum: ['disconnected', 'connecting', 'qr_code', 'ready'], default: 'disconnected' },
   qr: { type: String, default: '' },
+  pairing: {
+    type: new Schema({
+      requestId: String,
+      phone: String,
+      code: String,
+      expiresAt: Date,
+      failed: Boolean
+    }, { _id: false }),
+    select: false
+  },
   connectedPhone: { type: String, default: '' },
   connectedName: { type: String, default: '' },
   // Consecutive auth failures across worker restarts; the stored session is

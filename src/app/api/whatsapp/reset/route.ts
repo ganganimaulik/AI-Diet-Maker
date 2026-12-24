@@ -22,6 +22,7 @@ export async function POST() {
     await WhatsAppState.findOneAndUpdate(
       {},
       {
+        $unset: { pairing: 1 },
         $set: {
           resetRequestedAt: new Date(),
           status: 'disconnected',

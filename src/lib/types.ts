@@ -140,6 +140,12 @@ export interface Config {
 export interface WhatsAppStatus {
   status: string;
   qr: string;
+  pairing?: {
+    requestId: string;
+    code?: string;
+    expiresAt: string;
+    failed?: boolean;
+  };
   connectedPhone: string;
   connectedName: string;
 }

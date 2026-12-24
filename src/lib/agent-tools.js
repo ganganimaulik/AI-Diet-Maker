@@ -7,8 +7,8 @@
  *
  * Two more rules hold for everything that leaves this file:
  *   - Secrets are stripped. Config stores API keys and a service-account JSON,
- *     and WhatsAppState stores a login QR. The assistant must never be able to
- *     read those back out, whatever it asks for.
+ *     and WhatsAppState stores a login QR and phone pairing credentials.
+ *     The assistant must never be able to read those back out.
  *   - Results are bounded. A day's plan is thousands of tokens, so generic
  *     queries truncate long text and get_day_plan is the way to read one in
  *     full.
@@ -50,7 +50,7 @@ const TRUNCATED_FIELD_CHARS = 600;
 
 /**
  * Never leaves this module, at any nesting depth, under any projection.
- * Credentials plus the WhatsApp QR (a scannable login) and the job lease id.
+ * Credentials, WhatsApp login data and the job lease id.
  */
 const REDACTED_FIELDS = new Set([
   'apiKey',
@@ -58,6 +58,7 @@ const REDACTED_FIELDS = new Set([
   'enterpriseApiKey',
   'enterpriseServiceAccountJson',
   'qr',
+  'pairing',
   'leaseId'
 ]);
 
@@ -108,7 +109,7 @@ const COLLECTIONS = {
   },
   whatsapp_state: {
     model: WhatsAppState,
-    description: 'Single document. WhatsApp connection status and the connected account. The login QR is redacted.'
+    description: 'Single document. WhatsApp connection status and the connected account. Login QR and phone pairing data are redacted.'
   },
   contacts: {
     model: Contact,
@@ -272,7 +273,12 @@ async function toolDbQuery(args) {
   const requested = Number(args.limit);
   const limit = Number.isFinite(requested) && requested > 0 ? Math.min(MAX_LIMIT, Math.floor(requested)) : DEFAULT_LIMIT;
 
-  let query = model.find(filter, projection || undefined).limit(limit).lean();
+  // This singleton contains live login credentials. Do not allow computed
+  // projections to return them under a different field name.
+  const fields = model === WhatsAppState
+    ? 'status connectedName connectedPhone authFailureCount resetRequestedAt createdAt updatedAt'
+    : projection || undefined;
+  let query = model.find(filter, fields).limit(limit).lean();
   if (sort) query = query.sort(sort);
 
   const documents = await query.exec();

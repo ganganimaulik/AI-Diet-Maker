@@ -56,13 +56,31 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
   const [workerDetails, setWorkerDetails] = useState<{ hardware: string; sdk: string } | null>(null);
   const [isResettingWhatsapp, setIsResettingWhatsapp] = useState(false);
 
+  // Ignore status polls started before a phone linking request or cancellation.
+  const connectionRevision = useRef(0);
+  const updatePairing = async (action: { phone: string } | { requestId: string }) => {
+    const start = 'phone' in action;
+    const response = await fetch('/api/whatsapp/pairing', {
+      method: start ? 'POST' : 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(action)
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(data?.error || 'Could not update WhatsApp linking. Try again.');
+    connectionRevision.current++;
+    setWhatsappState(prev => prev.status === 'qr_code'
+      ? { ...prev, qr: '', pairing: start ? data : undefined }
+      : prev);
+  };
+
   const fetchWhatsAppStatus = async () => {
+    const connectionAtStart = connectionRevision.current;
     const atStart = revision.current;
     try {
       const res = await fetch('/api/whatsapp/status');
       if (res.ok) {
         const data = await res.json();
-        if (data.state) setWhatsappState(data.state);
+        if (data.state && connectionAtStart === connectionRevision.current) setWhatsappState(data.state);
         if (data.scheduler) {
           if (!isSchedulerDirtyRef.current && atStart === revision.current) {
             setSchedulerState(data.scheduler);
@@ -243,6 +261,7 @@ export function useWhatsApp({ isAuthenticated, activeTab, currentView, ensureCon
     fetchWhatsAppStatus,
     fetchContacts,
     handleResetWhatsapp,
+    updatePairing,
     saveSchedulerDb,
     saveSchedulerSettings,
     handleSendTestMessage

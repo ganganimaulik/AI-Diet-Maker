@@ -3156,6 +3156,40 @@ input[type="radio"]:disabled {
 }
 
 /* WhatsApp connection */
+.whatsapp-link {
+  max-width: 24rem;
+  margin: 0.5rem auto;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.whatsapp-link form {
+  display: grid;
+  gap: 0.75rem;
+  text-align: left;
+}
+
+.whatsapp-link .btn-secondary,
+.whatsapp-link .note-text {
+  margin-top: 0.75rem;
+}
+
+.whatsapp-link [role="alert"] {
+  color: #fca5a5;
+}
+
+.whatsapp-link__code {
+  margin: 1rem 0;
+  padding: 0.75rem;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.08);
+  color: var(--accent-green);
+  font: 700 clamp(1.2rem, 5vw, 1.65rem) monospace;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
 .whatsapp-qr-container {
   display: flex;
   align-items: center;

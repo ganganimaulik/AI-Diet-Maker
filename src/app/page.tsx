@@ -1552,6 +1552,7 @@ export default function Home() {
               whatsappState={whatsapp.whatsappState}
               isResettingWhatsapp={whatsapp.isResettingWhatsapp}
               onReset={whatsapp.handleResetWhatsapp}
+              updatePairing={whatsapp.updatePairing}
             />
 
             <WorkerStatusCard
